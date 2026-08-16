@@ -1,34 +1,98 @@
 #include "inject.h"
 
+#include <array>
+#include <cstring>
 #include <stdio.h>
 
 #include "cxbx/cxbxbinding.h"
+#include "game/burnout3_addresses.h"
+#include "game/movie_redirect.h"
+#if REBURN_REPLACE_GRAPHICS_MANAGER
 #include "game/cb3graphicsmanager.h"
+#endif
+#include "patch.h"
 
-void WriteMemory(size_t offset, void *data, size_t size)
+namespace {
+
+struct BootPatchSite {
+  uintptr_t address;
+  const uint8_t *expected;
+  size_t size;
+};
+
+constexpr std::array<BootPatchSite, 6> kBootPatchSites = {{
+  {reburn::b3::ntscu10::kBootPatch0,
+   reburn::b3::ntscu10::kBootPatch0Expected.data(),
+   reburn::b3::ntscu10::kBootPatch0Expected.size()},
+  {reburn::b3::ntscu10::kBootPatch1,
+   reburn::b3::ntscu10::kBootPatch1Expected.data(),
+   reburn::b3::ntscu10::kBootPatch1Expected.size()},
+  {reburn::b3::ntscu10::kBootPatch2,
+   reburn::b3::ntscu10::kBootPatch2Expected.data(),
+   reburn::b3::ntscu10::kBootPatch2Expected.size()},
+  {reburn::b3::ntscu10::kBootPatch3,
+   reburn::b3::ntscu10::kBootPatch3Expected.data(),
+   reburn::b3::ntscu10::kBootPatch3Expected.size()},
+  {reburn::b3::ntscu10::kBootPatch4,
+   reburn::b3::ntscu10::kBootPatch4Expected.data(),
+   reburn::b3::ntscu10::kBootPatch4Expected.size()},
+  {reburn::b3::ntscu10::kBootPatch5,
+   reburn::b3::ntscu10::kBootPatch5Expected.data(),
+   reburn::b3::ntscu10::kBootPatch5Expected.size()},
+}};
+
+bool IsSupportedProfileRequested()
 {
-  memcpy((void *) offset, data, size);
+  constexpr char variable[] = "REBURN_XBE_PROFILE";
+  constexpr char supported[] = "burnout3-ntscu-1.0";
+  char value[32] = {};
+  const DWORD length = GetEnvironmentVariableA(
+    variable,
+    value,
+    static_cast<DWORD>(sizeof(value))
+  );
+  return length == sizeof(supported) - 1 &&
+         strcmp(value, supported) == 0;
 }
 
-void WriteByte(size_t offset, unsigned char byte)
+bool HasExpectedBootPatchSites()
 {
-  WriteMemory(offset, &byte, 1);
-}
-
-void WriteBytes(size_t offset, unsigned char byte, size_t count)
-{
-  for (size_t i = 0; i < count; i++) {
-  	WriteByte(offset + i, byte);
+  for (const BootPatchSite &site : kBootPatchSites) {
+    if (!reburn::patch::Matches(site.address, site.expected, site.size)) {
+      return false;
+    }
   }
+  return true;
 }
 
-void WriteJmpRet(size_t from, size_t to)
+bool InstallBootPatches()
 {
-  size_t relative = to - (from + 5);
+  if (!HasExpectedBootPatchSites()) {
+    return false;
+  }
 
-  WriteByte(from, 0xE9);
-  WriteMemory(from + 1, &relative, sizeof(relative));
+  size_t installed = 0;
+  for (; installed < kBootPatchSites.size(); ++installed) {
+    const BootPatchSite &site = kBootPatchSites[installed];
+    if (!reburn::patch::WriteNopsChecked(
+          site.address, site.expected, site.size)) {
+      // Write() can report a protection-restore failure after the bytes were
+      // copied, so include the current site in the best-effort rollback.
+      reburn::patch::RestoreNopsChecked(
+        site.address, site.expected, site.size);
+      while (installed > 0) {
+        --installed;
+        const BootPatchSite &previous = kBootPatchSites[installed];
+        reburn::patch::RestoreNopsChecked(
+          previous.address, previous.expected, previous.size);
+      }
+      return false;
+    }
+  }
+  return true;
 }
+
+} // namespace
 
 void Inject()
 {
@@ -37,13 +101,21 @@ void Inject()
   WriteMemory(0x2f845, &msg, sizeof(const wchar_t *));
   WriteMemory(0x2f87A, &msg, sizeof(const wchar_t *));*/
 
-  // Fix initial graphics and crashes
-  WriteByte(0x3366D, 0x90);
-  WriteBytes(0x33675, 0x90, 5);
-  WriteBytes(0x44A0F, 0x90, 5);
-  WriteByte(0x1AE38A, 0x90);
-  WriteBytes(0x1AE391, 0x90, 11);
-  WriteBytes(0x1AE731, 0x90, 11);
+  if (!IsSupportedProfileRequested() || !HasExpectedBootPatchSites()) {
+    OutputDebugStringA(
+      "[Reburn] Unsupported XBE profile; no patches were installed\n"
+    );
+    return;
+  }
+
+  // Fix initial graphics and crashes. The write set is rolled back if any
+  // individual site unexpectedly becomes unwritable.
+  bool patched = InstallBootPatches();
+
+  if (patched && reburn::b3::movies::RequestedRedirectMode() ==
+      reburn::b3::movies::RedirectMode::Short) {
+    patched = reburn::b3::movies::InstallShortMovieRedirect();
+  }
 
   // Inject 1920 display width
   //WriteMemory(0x1dd670, "\xba\x80\x07\x00\x00\x90", 6);
@@ -51,11 +123,21 @@ void Inject()
   // Inject 1080 display height
   //WriteMemory(0x1dd6b8, "\xba\x38\x04\x00\x00\x90", 6);
 
-  void (CB3GraphicsManager::* pFunc)() = &CB3GraphicsManager::ConstructLTCG;
-  WriteJmpRet(0x0003c8a0, (size_t) (void*&) pFunc);
+#if REBURN_REPLACE_GRAPHICS_MANAGER
+  if (patched) {
+    using namespace reburn::b3::ntscu10;
+    void (CB3GraphicsManager::* pFunc)() = &CB3GraphicsManager::ConstructLTCG;
+    patched = reburn::patch::WriteRelativeJump(
+      kGraphicsManagerConstruct,
+      reinterpret_cast<uintptr_t>((void *&) pFunc)
+    );
+  }
+#endif
 
   //void (CB3GraphicsManager::* pFunc)() = &CB3GraphicsManager::OpenRenderWare;
   //WriteJmpRet(0x0003d690, (size_t) (void*&) pFunc);
 
-  MessageBoxA(0, "Attach now", 0, 0);
+  OutputDebugStringA(patched
+    ? "[Reburn] Burnout 3 hooks installed\n"
+    : "[Reburn] One or more Burnout 3 hooks failed\n");
 }

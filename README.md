@@ -20,6 +20,53 @@ The ultimate goal is to allow the Burnout community to easily expand and modify 
 
 Reburn 3 is currently playable on Windows (and Wine) utilizing [Cxbx-Reloaded](https://github.com/Cxbx-Reloaded/Cxbx-Reloaded) as a compatibility layer (see [Proof of Concept](https://github.com/reburndev/reburn3/releases/tag/proof-of-concept)). Eventually, as the game becomes fully reimplemented, it will become a fully portable/independent codebase with no dependency on any compatibility layers, however that will be fairly late in the process.
 
+## Current architecture
+
+Reburn now has a platform-neutral `reburn_core` library for the first pieces of
+that migration:
+
+- safe Xbox `D:` and `\Device\CdRom0` asset-path mapping;
+- deterministic, case-insensitive game-asset catalogs;
+- bounded XMV v2/v4 container and frame metadata parsing; and
+- movie classification/policy that distinguishes finite cinematics from the
+  looping frontend, credits, and track movies.
+
+The Windows launcher validates the selected game tree and the supported NTSC-U
+1.0 `default.xbe` before Cxbx starts. By default, Reburn redirects the game's 80
+finite movie path-table entries to the stock silent `ovid/englis30.xmv` clip and
+sets their separate `movie.xwb` cue entries to the game's no-audio sentinel.
+The original files remain unchanged, while `_FEMain.xmv`, credits, and all track
+movies retain their original looping paths and cue policy. Set
+`REBURN_MOVIE_MODE=original` before launching to disable both redirects.
+
+This is an incremental boundary, not native game playback yet. Cxbx still owns
+XBE execution, game filesystem calls, XMV video decoding/rendering,
+`movie.xwb` audio, graphics, input, and all game code which has not been
+reimplemented. See [MIGRATION.md](MIGRATION.md) for the replacement order.
+
+## Build
+
+Configure a 32-bit Windows build with Visual Studio 2022:
+
+```powershell
+cmake -S . -B build -A Win32 -DBUILD_TESTING=ON
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
+
+`build/Release` contains the launcher, injection DLL, and native inspector. The
+portable core, inspector, and tests also build without the Windows launcher on
+non-Windows hosts.
+
+Inspect an original game folder without starting Cxbx:
+
+```powershell
+build\Release\reburn3-inspect.exe --game-root "D:\path\to\Burnout 3"
+```
+
+Add `--json` for machine-readable output. No original game assets or generated
+movie files are stored in this repository.
+
 ## Support
 
 If you'd like to help this project continue, I have a [Patreon](https://www.patreon.com/mattkc), and also regularly show progress of my work on [YouTube](https://www.youtube.com/mattkc) and [Twitch](https://twitch.tv/mattkclive).

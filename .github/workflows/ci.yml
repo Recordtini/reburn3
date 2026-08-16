@@ -1,52 +1,50 @@
 name: CI
 
-on: push
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    #name:
-    runs-on: windows-2019
-
+  windows:
+    runs-on: windows-latest
     steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v2
+      - name: Check out source
+        uses: actions/checkout@v4
         with:
-          submodules: 'true'
+          submodules: recursive
 
-      #- name: Install vc141_xp
-      #  run: |
-      #    Start-Process "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vs_installer.exe" -ArgumentList 'modify --installPath "C:\Program Files (x86)\Microsoft Visual Studio\2019\Enterprise" --quiet --add Microsoft.VisualStudio.Component.WinXP' -Wait -PassThru
-
-      - name: Create Build Folder
-        run: |
-          cmake -E make_directory ${{ runner.workspace }}/build
-
-      - name: Configure CMake
-        shell: bash
-        working-directory: ${{ runner.workspace }}/build
-        run: |
-          cmake $GITHUB_WORKSPACE -G "Visual Studio 16 2019" -A Win32
-          # cmake $GITHUB_WORKSPACE -G "Visual Studio 16 2019" -T v141_xp -A Win32
+      - name: Configure Win32 build
+        run: cmake -S . -B build -A Win32 -DBUILD_TESTING=ON
 
       - name: Build
-        working-directory: ${{ runner.workspace }}/build
-        shell: bash
-        run: |
-          cmake --build . --config Release
+        run: cmake --build build --config Release --parallel
 
-      - name: Upload Artifact to Actions
-        uses: actions/upload-artifact@v2
+      - name: Test portable core
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
         with:
-          #name: ${{ env.PKGNAME }}-Installer
-          path: ${{ runner.workspace }}/build/Release
+          name: reburn3-windows
+          path: |
+            build/Release/reburn3.exe
+            build/Release/reburn3inject.dll
+            build/Release/reburn3-inspect.exe
 
-      # - name: Upload Artifact to Releases
-      #   if: ${{ github.ref == 'refs/heads/master' }}
-      #   uses: ncipollo/release-action@v1
-      #   with:
-      #     artifacts: ${{ runner.workspace }}/build/Release
-      #     allowUpdates: true
-      #     name: "Continuous Release"
-      #     removeArtifacts: true
-      #     commit: "master"
-      #     tag: "continuous"
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure portable build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test portable core
+        run: ctest --test-dir build --output-on-failure
