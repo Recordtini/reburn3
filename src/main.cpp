@@ -2,8 +2,12 @@
 #include <tchar.h>
 #include <windows.h>
 
+#include <filesystem>
+#include <string>
+
 #include "cxbx/cxbxbinding.h"
 #include "define.h"
+#include "game/launch_preflight.h"
 #include "memory.h"
 #include "res/resource.h"
 #include "wndproc.h"
@@ -85,6 +89,34 @@ int WINAPI WinMain(
   if (result == ERROR_SUCCESS) {
     RegCloseKey(hKey);
   }
+
+  reburn::b3::LaunchPreflightSummary preflight;
+  std::string preflightError;
+  if (!reburn::b3::PrepareLaunch(
+        std::filesystem::path(xbePath),
+        preflight,
+        preflightError)) {
+    MessageBoxA(
+      nullptr,
+      preflightError.c_str(),
+      "Reburn 3 could not validate the game install",
+      MB_OK | MB_ICONERROR
+    );
+    return 0;
+  }
+
+  char preflightMessage[256] = {};
+  sprintf_s(
+    preflightMessage,
+    "[Reburn] Native asset preflight: %zu live assets, %zu movies, "
+    "%zu excluded local files, movie mode %s, fallback %u ms\n",
+    preflight.liveAssetCount,
+    preflight.movieCount,
+    preflight.excludedAssetCount,
+    preflight.movieMode.c_str(),
+    preflight.fallbackDurationMs
+  );
+  OutputDebugStringA(preflightMessage);
 
   const TCHAR *CLASS_NAME = TEXT("mainWnd");
 
