@@ -84,6 +84,36 @@ build\Release\reburn3-inspect.exe --game-root "D:\path\to\Burnout 3"
 Add `--json` for machine-readable output. No original game assets or generated
 movie files are stored in this repository.
 
+## PC display profile (no game boot required to configure)
+
+The launcher accepts an explicit PC client profile through environment
+variables. The compatibility-safe default remains 640x480 with a 4:3 child
+surface, so existing Cxbx behavior is unchanged. For a 1080p widescreen
+window, for example:
+
+```powershell
+$env:REBURN_WIDTH = "1920"
+$env:REBURN_HEIGHT = "1080"
+$env:REBURN_ASPECT = "16:9"
+$env:REBURN_VSYNC = "true"
+$env:REBURN_FPS_CAP = "120"
+```
+
+`REBURN_FULLSCREEN=true` selects a borderless monitor-sized window.
+`REBURN_ASPECT=4:3` pillarboxes a legacy game surface inside a wide client;
+`16:9` fills a 16:9 surface; and `stretch` opts into scaling without aspect
+preservation. Width and height are bounded to safe PC ranges and must be
+provided together. `REBURN_FPS_CAP=0` leaves the future native present backend
+uncapped/backend-defined.
+
+This profile currently controls the Reburn launcher window and child layout.
+It does not patch Cxbx's XDK vblank, simulation clock, or D3D present interval,
+and the game's compatibility-layer path therefore remains timing-bound by Cxbx
+and the original 60 Hz assumptions. The validated FPS value is a native-renderer
+configuration seam, not a claim that the current Cxbx build already runs the
+game simulation at 120/144/240 Hz. The native movie bridge likewise keeps the
+source XMV cadence at 30 fps; a faster monitor must not duplicate movie frames.
+
 ## Support
 
 If you'd like to help this project continue, I have a [Patreon](https://www.patreon.com/mattkc), and also regularly show progress of my work on [YouTube](https://www.youtube.com/mattkc) and [Twitch](https://twitch.tv/mattkclive).

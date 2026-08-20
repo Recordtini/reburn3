@@ -1,5 +1,7 @@
 #include "ffmpeg_process_decoder.h"
 
+#include "core/time/frame_pacer.h"
+
 #ifndef _WIN32
 #error FfmpegProcessDecoder currently requires Win32 process and Job APIs
 #endif
@@ -24,8 +26,7 @@
 namespace reburn::movies {
 namespace {
 
-constexpr std::uint64_t kOutputFramesPerSecond = 30;
-constexpr std::uint64_t kNanosecondsPerSecond = 1'000'000'000ull;
+constexpr std::uint32_t kOutputFramesPerSecond = 30;
 constexpr std::uint64_t kMaximumAggregateFrameBytes =
   256ull * 1024ull * 1024ull;
 constexpr std::size_t kMaximumStderrTailBytes = 64 * 1024;
@@ -612,8 +613,8 @@ struct FfmpegProcessDecoder::Impl {
   {
     DecodedMovieFrame frame;
     frame.sequence = frameIndex + 1;
-    frame.presentationTime = std::chrono::nanoseconds(
-      (frameIndex * kNanosecondsPerSecond) / kOutputFramesPerSecond);
+    frame.presentationTime = core::time::FramePacer::PresentationTime(
+      frameIndex, kOutputFramesPerSecond);
     frame.width = width;
     frame.height = height;
     frame.stride = width * 4u;
@@ -882,8 +883,8 @@ struct FfmpegProcessDecoder::Impl {
         playbackEpoch = std::chrono::steady_clock::now();
         playbackClockStarted = true;
       }
-      const auto presentationTime = std::chrono::nanoseconds(
-        (frameIndex * kNanosecondsPerSecond) / kOutputFramesPerSecond);
+      const auto presentationTime = core::time::FramePacer::PresentationTime(
+        frameIndex, kOutputFramesPerSecond);
       if (!PaceUntil(playbackEpoch + presentationTime)) {
         return Cancelled();
       }

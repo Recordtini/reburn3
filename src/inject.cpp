@@ -126,11 +126,9 @@ void Inject()
     }
   }
 
-  // Inject 1920 display width
-  //WriteMemory(0x1dd670, "\xba\x80\x07\x00\x00\x90", 6);
-
-  // Inject 1080 display height
-  //WriteMemory(0x1dd6b8, "\xba\x38\x04\x00\x00\x90", 6);
+  // Display sizing is launcher-owned. The historical 0x1dd670/0x1dd6b8
+  // writes are intentionally not used: they were unguarded guesses against
+  // the XBE's display path and could desynchronize the game's timing state.
 
 #if REBURN_REPLACE_GRAPHICS_MANAGER
   if (patched) {

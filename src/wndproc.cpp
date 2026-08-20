@@ -18,6 +18,42 @@ constexpr DWORD kRemoteInitializationTimeoutMs = 10000;
 reburn::movies::MovieHost g_movieHost;
 reburn::movies::MovieOverlay g_movieOverlay;
 
+void LayoutCxbxChild(HWND parentWindow) noexcept
+{
+  if (!IsWindow(parentWindow) || !IsWindow(childHwnd) ||
+      GetParent(childHwnd) != parentWindow) {
+    return;
+  }
+
+  RECT client = {};
+  if (!GetClientRect(parentWindow, &client)) {
+    return;
+  }
+
+  const reburn::core::display::IntRect destination =
+    reburn::core::display::ComputeAspectFitRect(
+      client.right - client.left,
+      client.bottom - client.top,
+      g_displayConfig.aspect
+    );
+  if (destination.width() <= 0 || destination.height() <= 0) {
+    return;
+  }
+
+  MoveWindow(
+    childHwnd,
+    destination.left,
+    destination.top,
+    destination.width(),
+    destination.height(),
+    FALSE
+  );
+  if (g_movieOverlay.IsCreated()) {
+    g_movieOverlay.ResizeToCxbxChild();
+    g_movieOverlay.ReassertZOrder();
+  }
+}
+
 bool InjectReburnDll(HANDLE process, const wchar_t *dllName)
 {
   const size_t dllNameBytes = (wcslen(dllName) + 1) * sizeof(wchar_t);
@@ -112,17 +148,76 @@ void ShutdownNativeMovieHost() noexcept
 void toggleFullScreen(HWND hWnd)
 {
   static RECT storedRect;
-  if (GetWindowLong(hWnd, GWL_STYLE) & DWSTYLE_FULLSCREEN) {
-    // Reject modernity, return to windowe
-    SetWindowLong(hWnd, GWL_STYLE, DWSTYLE_WINDOWED);
-    SetWindowPos(hWnd, NULL, storedRect.left, storedRect.top, storedRect.right - storedRect.left, storedRect.bottom - storedRect.top, 0);
+  static bool haveStoredRect = false;
+  const LONG_PTR style = GetWindowLongPtr(hWnd, GWL_STYLE);
+  if ((style & WS_POPUP) != 0) {
+    // Restore the exact windowed rectangle if one was captured. If the
+    // launcher started directly in fullscreen there is no prior rectangle;
+    // fall back to the configured client size and let Windows frame it.
+    SetWindowLongPtr(hWnd, GWL_STYLE, DWSTYLE_WINDOWED);
+    if (haveStoredRect) {
+      SetWindowPos(
+        hWnd,
+        NULL,
+        storedRect.left,
+        storedRect.top,
+        storedRect.right - storedRect.left,
+        storedRect.bottom - storedRect.top,
+        SWP_FRAMECHANGED
+      );
+    } else {
+      RECT desired = {
+        0,
+        0,
+        static_cast<LONG>(g_displayConfig.width),
+        static_cast<LONG>(g_displayConfig.height)
+      };
+      AdjustWindowRect(&desired, DWSTYLE_WINDOWED, FALSE);
+      const int desiredWidth = desired.right - desired.left;
+      const int desiredHeight = desired.bottom - desired.top;
+      int desiredLeft = CW_USEDEFAULT;
+      int desiredTop = CW_USEDEFAULT;
+      MONITORINFO monitor = {sizeof(monitor)};
+      if (GetMonitorInfo(
+            MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        desiredLeft = monitor.rcWork.left +
+          ((monitor.rcWork.right - monitor.rcWork.left) - desiredWidth) / 2;
+        desiredTop = monitor.rcWork.top +
+          ((monitor.rcWork.bottom - monitor.rcWork.top) - desiredHeight) / 2;
+      }
+      SetWindowPos(
+        hWnd,
+        NULL,
+        desiredLeft,
+        desiredTop,
+        desiredWidth,
+        desiredHeight,
+        SWP_FRAMECHANGED
+      );
+    }
     ShowWindow(hWnd, SW_RESTORE);
+    g_displayConfig.fullscreen = false;
   } else {
-    // Full screen
     GetWindowRect(hWnd, &storedRect);
-    SetWindowLong(hWnd, GWL_STYLE, DWSTYLE_FULLSCREEN);
-    ShowWindow(hWnd, SW_MAXIMIZE);
+    haveStoredRect = true;
+    MONITORINFO monitor = {sizeof(monitor)};
+    if (GetMonitorInfo(
+          MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+      SetWindowLongPtr(hWnd, GWL_STYLE, DWSTYLE_FULLSCREEN);
+      SetWindowPos(
+        hWnd,
+        HWND_TOP,
+        monitor.rcMonitor.left,
+        monitor.rcMonitor.top,
+        monitor.rcMonitor.right - monitor.rcMonitor.left,
+        monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+        SWP_FRAMECHANGED | SWP_NOACTIVATE
+      );
+      ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+      g_displayConfig.fullscreen = true;
+    }
   }
+  LayoutCxbxChild(hWnd);
 }
 
 LRESULT WINAPI MainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -145,6 +240,7 @@ LRESULT WINAPI MainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
       if (g_cxbxHandle != nullptr &&
           childProcessId == GetProcessId(g_cxbxHandle)) {
         childHwnd = createdChild;
+        LayoutCxbxChild(hWnd);
         if (g_movieHost.IsInitialized() && !g_movieOverlay.IsCreated() &&
             g_movieOverlay.Create(hWnd, childHwnd)) {
           g_movieOverlay.Hide();
@@ -184,35 +280,7 @@ LRESULT WINAPI MainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     break;
   case WM_SIZE:
   {
-    if (childHwnd) {
-      // Keep at 4:3 aspect ratio (Burnout 3 actually supports 16:9, but I
-      // don't know how to activate this yet)
-      const float target_ar = 4.0f / 3.0f;
-
-      int w = LOWORD(lParam);
-      int h = HIWORD(lParam);
-      int x = 0;
-      int y = 0;
-
-      /*float our_ar = float(w) / float(h);
-      if (our_ar > target_ar) {
-        // Window is wider, scale by height
-        int tw = int(h * target_ar);
-        x = w / 2 - tw / 2;
-        w = tw;
-      } else {
-        // Window is taller, scale by width
-        int th = int(w / target_ar);
-        y = h / 2 - th / 2;
-        h = th;
-      }*/
-
-      MoveWindow(childHwnd, x, y, w, h, FALSE);
-      if (g_movieOverlay.IsCreated()) {
-        g_movieOverlay.ResizeToCxbxChild();
-        g_movieOverlay.ReassertZOrder();
-      }
-    }
+    LayoutCxbxChild(hWnd);
     break;
   }
   case WM_KEYDOWN:

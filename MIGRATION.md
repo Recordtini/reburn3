@@ -70,3 +70,19 @@ external `movie.xwb` cue is muted; looping movies, XWB parsing, and every other
 game subsystem remain Cxbx-owned. The bridge has standalone decoder/probe and
 build coverage, but it still needs a normal in-game smoke test before it can
 replace the compatibility-layer movie path or be enabled by default.
+
+## Display and timing boundary
+
+The launcher now has a platform-neutral display profile and aspect-fit math.
+`REBURN_WIDTH=1920`, `REBURN_HEIGHT=1080`, and `REBURN_ASPECT=16:9` create a
+native-size PC client window; the default profile still preserves the original
+4:3 surface. The old absolute-address display writes remain disabled because
+they were not a verified renderer/timing seam. A `FramePacer` utility uses
+steady-clock/integer rational arithmetic for future native loops and for fixed
+rate media timestamps; it is deliberately not used to rewrite the game's XDK
+vblank or simulation clock.
+
+True high-FPS gameplay requires the native renderer to own D3D present and the
+simulation clock, with fixed-step or measured-step game logic validated against
+the original. Until that boundary is ported, a configured FPS cap is recorded
+as a PC profile but Cxbx remains responsible for the actual game cadence.

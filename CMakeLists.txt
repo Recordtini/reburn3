@@ -21,9 +21,11 @@ add_library(reburn_core STATIC
   src/core/assets/asset_error.cpp
   src/core/assets/asset_path.cpp
   src/core/assets/asset_catalog.cpp
+  src/core/display/display_config.cpp
   src/core/game_install.cpp
   src/core/movies/xmv.cpp
   src/core/movies/movie_catalog.cpp
+  src/core/time/frame_pacer.cpp
 )
 
 target_compile_features(reburn_core PUBLIC cxx_std_17)
@@ -58,6 +60,13 @@ if (BUILD_TESTING)
   target_compile_features(reburn_movie_core_tests PRIVATE cxx_std_17)
   target_link_libraries(reburn_movie_core_tests PRIVATE reburn_core)
   add_test(NAME reburn_movie_core COMMAND reburn_movie_core_tests)
+
+  add_executable(reburn_display_timing_tests
+    src/core/display/display_config_tests.cpp
+  )
+  target_compile_features(reburn_display_timing_tests PRIVATE cxx_std_17)
+  target_link_libraries(reburn_display_timing_tests PRIVATE reburn_core)
+  add_test(NAME reburn_display_timing COMMAND reburn_display_timing_tests)
 endif()
 
 if (WIN32)

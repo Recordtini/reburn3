@@ -4,8 +4,10 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "cxbx/cxbxbinding.h"
+#include "core/display/display_config.h"
 #include "define.h"
 #include "game/launch_preflight.h"
 #include "memory.h"
@@ -15,6 +17,47 @@
 #if defined(_WIN64)
 #error Reburn 3 must be compiled in 32-bit mode
 #endif
+
+namespace {
+
+std::string ReadEnvironmentValue(const char *name)
+{
+  const DWORD required = GetEnvironmentVariableA(name, nullptr, 0);
+  if (required == 0) {
+    return {};
+  }
+
+  std::vector<char> buffer(static_cast<std::size_t>(required) + 1, '\0');
+  const DWORD copied = GetEnvironmentVariableA(
+    name, buffer.data(), static_cast<DWORD>(buffer.size()));
+  if (copied == 0 || copied >= buffer.size()) {
+    return {};
+  }
+  return std::string(buffer.data(), copied);
+}
+
+bool ReadDisplayConfiguration(
+  reburn::core::display::DisplayConfig &configuration,
+  std::string &error
+)
+{
+  const auto result = reburn::core::display::ParseDisplayConfig({
+    ReadEnvironmentValue("REBURN_WIDTH"),
+    ReadEnvironmentValue("REBURN_HEIGHT"),
+    ReadEnvironmentValue("REBURN_FULLSCREEN"),
+    ReadEnvironmentValue("REBURN_ASPECT"),
+    ReadEnvironmentValue("REBURN_VSYNC"),
+    ReadEnvironmentValue("REBURN_FPS_CAP"),
+  });
+  if (!result) {
+    error = result.error;
+    return false;
+  }
+  configuration = result.config;
+  return true;
+}
+
+} // namespace
 
 int WINAPI WinMain(
   HINSTANCE hInstance,
@@ -90,6 +133,19 @@ int WINAPI WinMain(
     RegCloseKey(hKey);
   }
 
+  reburn::core::display::DisplayConfig displayConfig;
+  std::string displayError;
+  if (!ReadDisplayConfiguration(displayConfig, displayError)) {
+    MessageBoxA(
+      nullptr,
+      displayError.c_str(),
+      "Reburn 3 display configuration is invalid",
+      MB_OK | MB_ICONERROR
+    );
+    return 0;
+  }
+  g_displayConfig = displayConfig;
+
   reburn::b3::LaunchPreflightSummary preflight;
   std::string preflightError;
   if (!reburn::b3::PrepareLaunch(
@@ -118,6 +174,25 @@ int WINAPI WinMain(
   );
   OutputDebugStringA(preflightMessage);
 
+  char displayMessage[256] = {};
+  sprintf_s(
+    displayMessage,
+    "[Reburn] PC display profile: %ux%u, %s, aspect %s, vsync %s, FPS cap %u%s\n",
+    g_displayConfig.width,
+    g_displayConfig.height,
+    g_displayConfig.fullscreen ? "fullscreen" : "windowed",
+    g_displayConfig.aspect == reburn::core::display::AspectMode::FourByThree
+      ? "4:3"
+      : g_displayConfig.aspect ==
+          reburn::core::display::AspectMode::SixteenByNine
+        ? "16:9"
+        : "stretch",
+    g_displayConfig.vsync ? "on" : "off",
+    g_displayConfig.fpsCap,
+    g_displayConfig.fpsCap == 0 ? " (backend default)" : ""
+  );
+  OutputDebugStringA(displayMessage);
+
   const TCHAR *CLASS_NAME = TEXT("mainWnd");
 
   WNDCLASS wndclass;
@@ -129,15 +204,21 @@ int WINAPI WinMain(
   wndclass.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_ICON1));
   RegisterClass(&wndclass);
 
-  DWORD dwStyle = DWSTYLE_WINDOWED;
+  DWORD dwStyle = g_displayConfig.fullscreen
+    ? DWSTYLE_FULLSCREEN
+    : DWSTYLE_WINDOWED;
 
-  const bool isWindowed = true;
-  if (!isWindowed) {
+  if (g_displayConfig.fullscreen) {
     dwStyle = DWSTYLE_FULLSCREEN;
     nShowCmd = SW_SHOWMAXIMIZED;
   }
 
-  RECT wndrect = {0, 0, 640, 480};
+  RECT wndrect = {
+    0,
+    0,
+    static_cast<LONG>(g_displayConfig.width),
+    static_cast<LONG>(g_displayConfig.height)
+  };
   AdjustWindowRect(&wndrect, dwStyle, false);
 
   g_windowHandle = CreateWindow(CLASS_NAME, TEXT("Reburn 3: Takedown"), dwStyle,
