@@ -6,6 +6,7 @@
 
 #include "cxbx/cxbxbinding.h"
 #include "game/burnout3_addresses.h"
+#include "game/movie_hooks_x86.h"
 #include "game/movie_redirect.h"
 #if REBURN_REPLACE_GRAPHICS_MANAGER
 #include "game/cb3graphicsmanager.h"
@@ -112,16 +113,22 @@ void Inject()
   // individual site unexpectedly becomes unwritable.
   bool patched = InstallBootPatches();
 
-  if (patched && reburn::b3::movies::RequestedRedirectMode() ==
-      reburn::b3::movies::RedirectMode::Short) {
-    patched = reburn::b3::movies::InstallShortMovieRedirect();
+  if (patched) {
+    switch (reburn::b3::movies::RequestedRedirectMode()) {
+    case reburn::b3::movies::RedirectMode::Short:
+      patched = reburn::b3::movies::InstallShortMovieRedirect();
+      break;
+    case reburn::b3::movies::RedirectMode::Native:
+      patched = reburn::b3::movies::InstallNativeMovieHooks();
+      break;
+    case reburn::b3::movies::RedirectMode::Original:
+      break;
+    }
   }
 
-  // Inject 1920 display width
-  //WriteMemory(0x1dd670, "\xba\x80\x07\x00\x00\x90", 6);
-
-  // Inject 1080 display height
-  //WriteMemory(0x1dd6b8, "\xba\x38\x04\x00\x00\x90", 6);
+  // Display sizing is launcher-owned. The historical 0x1dd670/0x1dd6b8
+  // writes are intentionally not used: they were unguarded guesses against
+  // the XBE's display path and could desynchronize the game's timing state.
 
 #if REBURN_REPLACE_GRAPHICS_MANAGER
   if (patched) {
@@ -140,4 +147,15 @@ void Inject()
   OutputDebugStringA(patched
     ? "[Reburn] Burnout 3 hooks installed\n"
     : "[Reburn] One or more Burnout 3 hooks failed\n");
+}
+
+extern "C" DWORD WINAPI ReburnInitialize(LPVOID)
+{
+  static volatile LONG initialized = 0;
+  if (InterlockedCompareExchange(&initialized, 1, 0) != 0) {
+    return ERROR_ALREADY_INITIALIZED;
+  }
+
+  Inject();
+  return ERROR_SUCCESS;
 }

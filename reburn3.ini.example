@@ -1,0 +1,19 @@
+; Copy this file to the same folder as reburn3.exe and rename it reburn3.ini.
+; The launcher reads this file before starting Cxbx.
+
+[display]
+
+; PC client size. 1920x1080 is the requested widescreen example.
+width=1920
+height=1080
+
+; 4:3 preserves the original game surface with pillarboxing.
+; 16:9 fills a widescreen surface. stretch fills without preserving aspect.
+aspect=16:9
+
+fullscreen=false
+vsync=true
+
+; 0 leaves the future native present backend uncapped/backend-defined.
+; This value is currently recorded only; Cxbx still owns game timing.
+fps_cap=144

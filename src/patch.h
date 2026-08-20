@@ -20,6 +20,22 @@ bool WriteNopsChecked(uintptr_t address, const void *expected, size_t count);
 bool RestoreNopsChecked(uintptr_t address, const void *original, size_t count);
 bool WriteRelativeJump(uintptr_t from, uintptr_t to);
 bool WriteRelativeCall(uintptr_t from, uintptr_t to);
+bool WriteRelativeCallChecked(
+  uintptr_t from,
+  const void *expected,
+  uintptr_t to
+);
+
+// Relocates a caller-verified prefix which contains no relative instructions,
+// appends a jump back, then atomically replaces the prefix with a jump and
+// NOP padding. The returned executable allocation lives for the process.
+bool InstallJumpTrampolineChecked(
+  uintptr_t from,
+  const void *expected,
+  size_t overwriteSize,
+  uintptr_t hook,
+  uintptr_t &trampoline
+);
 
 } // namespace reburn::patch
 

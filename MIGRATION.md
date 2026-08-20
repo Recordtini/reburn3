@@ -63,7 +63,27 @@ before updating them. Only the 80 finite IDs are redirected to the stock silent
 sentinel); original game files are never renamed or overwritten.
 
 This moves discovery, path mapping, XMV container parsing, and movie selection
-policy outside Cxbx. The codec backend is still the original XMV decoder running
-through Cxbx, and `movie.xwb` parsing remains game-owned. A native decoder/render/audio
-backend can attach to the portable catalog and policy next; that replacement
-must match finite and full-loop behavior before the Cxbx movie path is removed.
+policy outside Cxbx. An opt-in development bridge (`REBURN_MOVIE_MODE=native`)
+now validates one finite XMV, decodes it with an external FFmpeg process, and
+composites BGRA frames in a launcher-owned overlay. The selected movie's
+external `movie.xwb` cue is muted; looping movies, XWB parsing, and every other
+game subsystem remain Cxbx-owned. The bridge has standalone decoder/probe and
+build coverage, but it still needs a normal in-game smoke test before it can
+replace the compatibility-layer movie path or be enabled by default.
+
+## Display and timing boundary
+
+The launcher now has a platform-neutral display profile and aspect-fit math.
+`reburn3.ini` beside the launcher can specify `width=1920`, `height=1080`, and
+`aspect=16:9` for a native-size PC client window; the default profile still
+preserves the original 4:3 surface. Environment variables remain a fallback
+when no INI exists. The old absolute-address display writes remain disabled
+because they were not a verified renderer/timing seam. A `FramePacer` utility uses
+steady-clock/integer rational arithmetic for future native loops and for fixed
+rate media timestamps; it is deliberately not used to rewrite the game's XDK
+vblank or simulation clock.
+
+True high-FPS gameplay requires the native renderer to own D3D present and the
+simulation clock, with fixed-step or measured-step game logic validated against
+the original. Until that boundary is ported, a configured FPS cap is recorded
+as a PC profile but Cxbx remains responsible for the actual game cadence.
