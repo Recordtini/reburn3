@@ -1,0 +1,4 @@
+LIBRARY reburn3inject
+
+EXPORTS
+  ReburnInitialize=_ReburnInitialize@4

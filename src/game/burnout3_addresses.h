@@ -94,6 +94,23 @@ inline constexpr size_t kFrontendBackgroundMovie = 26;
 inline constexpr size_t kCreditsMovie = 34;
 inline constexpr size_t kFirstTrackMovie = 82;
 
+// Native finite-movie bridge. The start/stop prologues contain no relative
+// instructions, so their complete seven-byte prefixes can be relocated into
+// checked trampolines. The update site is an ordinary relative call.
+inline constexpr uintptr_t kMovieStart = 0x000151D0;
+inline constexpr std::array<uint8_t, 7> kMovieStartExpected = {
+  0x51, 0x8B, 0x86, 0x3C, 0x02, 0x00, 0x00
+};
+inline constexpr uintptr_t kMovieUpdateCall = 0x00014CA9;
+inline constexpr std::array<uint8_t, 5> kMovieUpdateCallExpected = {
+  0xE8, 0x22, 0x47, 0x1B, 0x00
+};
+inline constexpr uintptr_t kMovieUpdateOriginal = 0x001C93D0;
+inline constexpr uintptr_t kMovieStop = 0x000154A0;
+inline constexpr std::array<uint8_t, 7> kMovieStopExpected = {
+  0x83, 0xBF, 0x3C, 0x02, 0x00, 0x00, 0x18
+};
+
 } // namespace reburn::b3::ntscu10
 
 #endif // REBURN_BURNOUT3_ADDRESSES_H

@@ -39,10 +39,27 @@ The original files remain unchanged, while `_FEMain.xmv`, credits, and all track
 movies retain their original looping paths and cue policy. Set
 `REBURN_MOVIE_MODE=original` before launching to disable both redirects.
 
-This is an incremental boundary, not native game playback yet. Cxbx still owns
+The default path is still an incremental compatibility-layer boundary. Cxbx owns
 XBE execution, game filesystem calls, XMV video decoding/rendering,
 `movie.xwb` audio, graphics, input, and all game code which has not been
 reimplemented. See [MIGRATION.md](MIGRATION.md) for the replacement order.
+
+An opt-in native movie bridge is now available for development. Set
+`REBURN_MOVIE_MODE=native`, `REBURN_FFMPEG_PATH` to an FFmpeg executable, and
+optionally `REBURN_NATIVE_MOVIE_ID` (the default is finite movie ID 19). The
+launcher validates the selected XMV, decodes it through FFmpeg, and displays
+BGRA frames in a sibling overlay while the injected x86 hook supplies the game
+movie lifecycle. This is intentionally not the default: only the selected
+finite movie is bridged, looping movies and the rest of the game remain
+Cxbx-owned, and a full in-game smoke test is still required before removing
+the compatibility-layer movie path. The decoder can be exercised without
+booting the game:
+
+```powershell
+build\Release\reburn3-movie-probe.exe `
+  --ffmpeg "C:\path\to\ffmpeg.exe" `
+  --input "D:\path\to\Burnout 3\XBOX\ovid\englis30.xmv"
+```
 
 ## Build
 

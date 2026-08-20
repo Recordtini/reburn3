@@ -63,7 +63,10 @@ before updating them. Only the 80 finite IDs are redirected to the stock silent
 sentinel); original game files are never renamed or overwritten.
 
 This moves discovery, path mapping, XMV container parsing, and movie selection
-policy outside Cxbx. The codec backend is still the original XMV decoder running
-through Cxbx, and `movie.xwb` parsing remains game-owned. A native decoder/render/audio
-backend can attach to the portable catalog and policy next; that replacement
-must match finite and full-loop behavior before the Cxbx movie path is removed.
+policy outside Cxbx. An opt-in development bridge (`REBURN_MOVIE_MODE=native`)
+now validates one finite XMV, decodes it with an external FFmpeg process, and
+composites BGRA frames in a launcher-owned overlay. The selected movie's
+external `movie.xwb` cue is muted; looping movies, XWB parsing, and every other
+game subsystem remain Cxbx-owned. The bridge has standalone decoder/probe and
+build coverage, but it still needs a normal in-game smoke test before it can
+replace the compatibility-layer movie path or be enabled by default.

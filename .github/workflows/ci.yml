@@ -33,6 +33,7 @@ jobs:
             build/Release/reburn3.exe
             build/Release/reburn3inject.dll
             build/Release/reburn3-inspect.exe
+            build/Release/reburn3-movie-probe.exe
 
   portable:
     runs-on: ubuntu-latest

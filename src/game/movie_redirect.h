@@ -5,7 +5,8 @@ namespace reburn::b3::movies {
 
 enum class RedirectMode {
   Original,
-  Short
+  Short,
+  Native
 };
 
 RedirectMode RequestedRedirectMode();

@@ -61,6 +61,30 @@ if (BUILD_TESTING)
 endif()
 
 if (WIN32)
+  add_library(reburn_movie_host STATIC
+    src/movies/ffmpeg_process_decoder.cpp
+    src/movies/ffmpeg_process_decoder.h
+    src/movies/movie_host.cpp
+    src/movies/movie_host.h
+    src/movies/movie_overlay.cpp
+    src/movies/movie_overlay.h
+    src/movies/movie_protocol.h
+  )
+  target_compile_features(reburn_movie_host PUBLIC cxx_std_17)
+  target_compile_definitions(reburn_movie_host PUBLIC NOMINMAX)
+  target_include_directories(reburn_movie_host PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_link_libraries(reburn_movie_host PUBLIC reburn_core)
+
+  add_executable(reburn3_movie_probe
+    src/tools/reburn3_movie_probe.cpp
+  )
+  set_target_properties(
+    reburn3_movie_probe PROPERTIES OUTPUT_NAME "reburn3-movie-probe")
+  target_compile_features(reburn3_movie_probe PRIVATE cxx_std_17)
+  target_link_libraries(reburn3_movie_probe PRIVATE reburn_movie_host)
+
   add_executable(reburn3 WIN32
     src/define.cpp
     src/main.cpp
@@ -80,6 +104,7 @@ if (WIN32)
   target_compile_definitions(reburn3 PRIVATE NOMINMAX)
   target_link_libraries(reburn3 PRIVATE
     reburn_core
+    reburn_movie_host
     bcrypt
     shlwapi
   )
@@ -89,6 +114,9 @@ if (WIN32)
     src/dllmain.cpp
     src/inject.cpp
     src/patch.cpp
+    src/reburn3inject.def
+    src/game/movie_hooks_x86.cpp
+    src/game/movie_hooks_x86.h
     src/game/movie_redirect.cpp
     src/game/movie_redirect.h
   )

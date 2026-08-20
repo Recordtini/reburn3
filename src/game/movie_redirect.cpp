@@ -15,6 +15,7 @@ namespace {
 constexpr char kFallbackMovie[] = "D:\\ovid\\englis30.xmv";
 constexpr char kMovieModeVariable[] = "REBURN_MOVIE_MODE";
 constexpr char kMovieModeShort[] = "short";
+constexpr char kMovieModeNative[] = "native";
 
 bool IsFiniteMovie(size_t index)
 {
@@ -154,6 +155,10 @@ RedirectMode RequestedRedirectMode()
   if (length > 0 && length < std::size(value) &&
       _stricmp(value, kMovieModeShort) == 0) {
     return RedirectMode::Short;
+  }
+  if (length > 0 && length < std::size(value) &&
+      _stricmp(value, kMovieModeNative) == 0) {
+    return RedirectMode::Native;
   }
 
   return RedirectMode::Original;

@@ -151,7 +151,25 @@ int WINAPI WinMain(
 
   ShowWindow(g_windowHandle, nShowCmd);
 
+  if (preflight.movieMode == "native") {
+    std::string movieHostError;
+    if (!InitializeNativeMovieHost(
+          std::filesystem::path(xbePath).parent_path(),
+          preflight.ffmpegPath,
+          movieHostError)) {
+      MessageBoxA(
+        g_windowHandle,
+        movieHostError.c_str(),
+        "Reburn 3 could not start the native movie host",
+        MB_OK | MB_ICONERROR
+      );
+      DestroyWindow(g_windowHandle);
+      return 0;
+    }
+  }
+
   if (!CxbxrExec(g_windowHandle, cxbxPath, xbePath)) {
+    ShutdownNativeMovieHost();
     return 0;
   }
 
@@ -171,6 +189,7 @@ int WINAPI WinMain(
     WaitMessage();
   }
 
+  ShutdownNativeMovieHost();
   DestroyWindow(g_windowHandle);
 
   return msg.wParam;
