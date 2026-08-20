@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cctype>
 #include <limits>
+#include <string_view>
 
 namespace reburn::core::display {
 namespace {
@@ -29,6 +30,14 @@ std::string LowerAscii(std::string value)
   for (char &character : value) {
     character = static_cast<char>(
       std::tolower(static_cast<unsigned char>(character)));
+  }
+  return value;
+}
+
+std::string Unquote(std::string value)
+{
+  if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+    return value.substr(1, value.size() - 2);
   }
   return value;
 }
@@ -159,6 +168,98 @@ DisplayConfigResult ParseDisplayConfig(const DisplayConfigInput &input)
   }
 
   return result;
+}
+
+DisplayConfigResult ParseDisplayConfigIni(std::string_view text)
+{
+  // A UTF-8 BOM is harmless in an editor-created INI, but would otherwise be
+  // interpreted as part of the first section/key name.
+  if (text.size() >= 3 &&
+      static_cast<unsigned char>(text[0]) == 0xEF &&
+      static_cast<unsigned char>(text[1]) == 0xBB &&
+      static_cast<unsigned char>(text[2]) == 0xBF) {
+    text.remove_prefix(3);
+  }
+
+  std::string section;
+  std::string width;
+  std::string height;
+  std::string fullscreen;
+  std::string aspect;
+  std::string vsync;
+  std::string fpsCap;
+  std::size_t lineNumber = 0;
+  std::size_t offset = 0;
+
+  while (offset <= text.size()) {
+    ++lineNumber;
+    const std::size_t lineEnd = text.find('\n', offset);
+    const std::size_t length = lineEnd == std::string_view::npos
+      ? text.size() - offset
+      : lineEnd - offset;
+    std::string line = TrimAscii(text.substr(offset, length));
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+      line = TrimAscii(line);
+    }
+
+    if (!line.empty() && line.front() != ';' && line.front() != '#') {
+      if (line.front() == '[') {
+        if (line.back() != ']') {
+          return {
+            {},
+            "reburn3.ini line " + std::to_string(lineNumber) +
+              " has an unterminated section."
+          };
+        }
+        section = LowerAscii(TrimAscii(
+          std::string_view(line).substr(1, line.size() - 2)));
+      } else if (section.empty() || section == "display" ||
+                 section == "reburn") {
+        const std::size_t equals = line.find('=');
+        if (equals == std::string::npos) {
+          return {
+            {},
+            "reburn3.ini line " + std::to_string(lineNumber) +
+              " must contain key=value."
+          };
+        }
+
+        const std::string key = LowerAscii(TrimAscii(
+          std::string_view(line).substr(0, equals)));
+        const std::string value = Unquote(TrimAscii(
+          std::string_view(line).substr(equals + 1)));
+        if (key == "width") {
+          width = value;
+        } else if (key == "height") {
+          height = value;
+        } else if (key == "fullscreen") {
+          fullscreen = value;
+        } else if (key == "aspect") {
+          aspect = value;
+        } else if (key == "vsync") {
+          vsync = value;
+        } else if (key == "fps_cap" || key == "fpscap" ||
+                   key == "fps-cap") {
+          fpsCap = value;
+        }
+      }
+    }
+
+    if (lineEnd == std::string_view::npos) {
+      break;
+    }
+    offset = lineEnd + 1;
+  }
+
+  return ParseDisplayConfig({
+    width,
+    height,
+    fullscreen,
+    aspect,
+    vsync,
+    fpsCap,
+  });
 }
 
 IntRect ComputeAspectFitRect(

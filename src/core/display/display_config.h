@@ -50,6 +50,11 @@ struct DisplayConfigResult {
 
 DisplayConfigResult ParseDisplayConfig(const DisplayConfigInput &input);
 
+// Parses the small launcher-owned INI format. The supported section is
+// [display] (keys may also appear before any section); unknown sections and
+// keys are ignored so future settings can coexist in the same file.
+DisplayConfigResult ParseDisplayConfigIni(std::string_view text);
+
 struct IntRect {
   int left = 0;
   int top = 0;

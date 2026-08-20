@@ -55,6 +55,29 @@ void TestProfiles()
           "unsupported aspect should be rejected");
   Require(!display::ParseDisplayConfig({"1920", "1080", {}, {}, {}, "241"}),
           "unbounded frame cap should be rejected");
+
+  const auto ini = display::ParseDisplayConfigIni(
+    "\xEF\xBB\xBF; Reburn launcher profile\r\n"
+    "[display]\n"
+    "width = 1920\n"
+    "height=1080\n"
+    "aspect=16:9\n"
+    "fullscreen=false\n"
+    "vsync=true\n"
+    "fps_cap=144\n"
+    "unknown_future_setting=kept\n"
+    "[future]\n"
+    "anything=ignored\n"
+  );
+  Require(static_cast<bool>(ini), "INI display profile should parse");
+  Require(ini.config.width == 1920 && ini.config.height == 1080 &&
+            ini.config.aspect == display::AspectMode::SixteenByNine &&
+            ini.config.fpsCap == 144,
+          "INI values should populate the display profile");
+  Require(!display::ParseDisplayConfigIni("[display\nwidth=1920\n"),
+          "unterminated INI section should be rejected");
+  Require(!display::ParseDisplayConfigIni("[display]\nwidth\n"),
+          "malformed INI key should be rejected");
 }
 
 void TestAspectMath()

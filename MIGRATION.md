@@ -74,10 +74,11 @@ replace the compatibility-layer movie path or be enabled by default.
 ## Display and timing boundary
 
 The launcher now has a platform-neutral display profile and aspect-fit math.
-`REBURN_WIDTH=1920`, `REBURN_HEIGHT=1080`, and `REBURN_ASPECT=16:9` create a
-native-size PC client window; the default profile still preserves the original
-4:3 surface. The old absolute-address display writes remain disabled because
-they were not a verified renderer/timing seam. A `FramePacer` utility uses
+`reburn3.ini` beside the launcher can specify `width=1920`, `height=1080`, and
+`aspect=16:9` for a native-size PC client window; the default profile still
+preserves the original 4:3 surface. Environment variables remain a fallback
+when no INI exists. The old absolute-address display writes remain disabled
+because they were not a verified renderer/timing seam. A `FramePacer` utility uses
 steady-clock/integer rational arithmetic for future native loops and for fixed
 rate media timestamps; it is deliberately not used to rewrite the game's XDK
 vblank or simulation clock.

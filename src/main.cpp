@@ -2,7 +2,9 @@
 #include <tchar.h>
 #include <windows.h>
 
+#include <fstream>
 #include <filesystem>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -36,11 +38,89 @@ std::string ReadEnvironmentValue(const char *name)
   return std::string(buffer.data(), copied);
 }
 
-bool ReadDisplayConfiguration(
+bool GetLauncherIniPath(std::filesystem::path &path, std::string &error)
+{
+  DWORD capacity = MAX_PATH;
+  for (int attempt = 0; attempt < 6; ++attempt) {
+    std::vector<wchar_t> buffer(capacity, L'\0');
+    const DWORD length = GetModuleFileNameW(
+      nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (length == 0) {
+      error = "Could not locate the Reburn launcher executable.";
+      return false;
+    }
+    if (length < buffer.size() - 1) {
+      path = std::filesystem::path(buffer.data()).parent_path() /
+        L"reburn3.ini";
+      return true;
+    }
+    capacity *= 2;
+  }
+
+  error = "The Reburn launcher path is too long to locate reburn3.ini.";
+  return false;
+}
+
+bool ReadDisplayIni(
+  const std::filesystem::path &path,
   reburn::core::display::DisplayConfig &configuration,
   std::string &error
 )
 {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    error = "Could not open " + path.u8string() + ".";
+    return false;
+  }
+
+  const std::string text{
+    std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+  if (input.bad()) {
+    error = "Could not read " + path.u8string() + ".";
+    return false;
+  }
+
+  const auto result = reburn::core::display::ParseDisplayConfigIni(text);
+  if (!result) {
+    error = result.error;
+    return false;
+  }
+  configuration = result.config;
+  return true;
+}
+
+bool ReadDisplayConfiguration(
+  reburn::core::display::DisplayConfig &configuration,
+  std::string &error,
+  std::filesystem::path &source
+)
+{
+  std::filesystem::path iniPath;
+  if (!GetLauncherIniPath(iniPath, error)) {
+    return false;
+  }
+
+  std::error_code filesystemError;
+  const bool iniExists = std::filesystem::exists(iniPath, filesystemError);
+  if (filesystemError) {
+    error = "Could not inspect " + iniPath.u8string() + ".";
+    return false;
+  }
+  if (iniExists) {
+    if (!std::filesystem::is_regular_file(iniPath, filesystemError) ||
+        filesystemError) {
+      error = iniPath.u8string() + " is not a regular file.";
+      return false;
+    }
+    if (!ReadDisplayIni(iniPath, configuration, error)) {
+      return false;
+    }
+    source = iniPath;
+    return true;
+  }
+
+  // Keep the environment path as a fallback for CI and one-off diagnostics.
+  // Once reburn3.ini exists beside the EXE, it is the authoritative profile.
   const auto result = reburn::core::display::ParseDisplayConfig({
     ReadEnvironmentValue("REBURN_WIDTH"),
     ReadEnvironmentValue("REBURN_HEIGHT"),
@@ -54,6 +134,7 @@ bool ReadDisplayConfiguration(
     return false;
   }
   configuration = result.config;
+  source.clear();
   return true;
 }
 
@@ -135,7 +216,9 @@ int WINAPI WinMain(
 
   reburn::core::display::DisplayConfig displayConfig;
   std::string displayError;
-  if (!ReadDisplayConfiguration(displayConfig, displayError)) {
+  std::filesystem::path displaySource;
+  if (!ReadDisplayConfiguration(
+        displayConfig, displayError, displaySource)) {
     MessageBoxA(
       nullptr,
       displayError.c_str(),
@@ -175,9 +258,12 @@ int WINAPI WinMain(
   OutputDebugStringA(preflightMessage);
 
   char displayMessage[256] = {};
+  const std::string displaySourceText = displaySource.empty()
+    ? "environment/default"
+    : displaySource.u8string();
   sprintf_s(
     displayMessage,
-    "[Reburn] PC display profile: %ux%u, %s, aspect %s, vsync %s, FPS cap %u%s\n",
+    "[Reburn] PC display profile: %ux%u, %s, aspect %s, vsync %s, FPS cap %u%s, source %s\n",
     g_displayConfig.width,
     g_displayConfig.height,
     g_displayConfig.fullscreen ? "fullscreen" : "windowed",
@@ -189,7 +275,8 @@ int WINAPI WinMain(
         : "stretch",
     g_displayConfig.vsync ? "on" : "off",
     g_displayConfig.fpsCap,
-    g_displayConfig.fpsCap == 0 ? " (backend default)" : ""
+    g_displayConfig.fpsCap == 0 ? " (backend default)" : "",
+    displaySourceText.c_str()
   );
   OutputDebugStringA(displayMessage);
 
