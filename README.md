@@ -4,66 +4,82 @@
   <img src="https://github.com/reburndev/reburn3/blob/master/src/res/r3.png?raw=true">
 </p>
 
-A work-in-progress open source reimplementation of *Burnout 3: Takedown*.
+Reburn 3 is a work-in-progress open-source reimplementation of *Burnout 3:
+Takedown*. The long-term goal remains a portable, moddable PC codebase with no
+emulator or compatibility-layer dependency.
 
-## Goals
+## Current direction
 
-**Reburn 3** is a faithful recreation of *Burnout 3: Takedown* via reverse engineering the original game. It is not intended to be a byte-accurate decompilation, it is more akin to a rewrite (hence "open source reimplementation"). The code will be ported to use platform-independent libraries, and support high resolutions and frame rates.
+The primary runtime now starts from the verified original Xbox executable. Its
+x86 instructions, original game control flow, and statically linked RenderWare
+3.6 code are retained while Xbox platform services are replaced at explicit,
+checked boundaries.
 
-<p align="center">
-  <img src="https://github.com/reburndev/reburn3/blob/master/img/ss1.png?raw=true">
-</p>
+This is intentionally different from recreating screens by eye or replaying
+captured graphics commands. Reburn will not force menu/race state, substitute a
+handwritten frontend, silently return success from missing kernel calls, or use
+fallback assets as evidence that the game works.
 
-The ultimate goal is to allow the Burnout community to easily expand and modify the game, adding content or running the game on new hardware.
+The current direct-execution milestone can:
 
-## Method
+- parse and validate the exact NTSC-U 1.0 retail `default.xbe`;
+- reserve the original 32-bit address range before Windows occupies it;
+- map all 17 XBE sections at their original virtual addresses;
+- install fail-closed boundaries for all 147 imported kernel ordinals; and
+- apply the original section protection map without executing game code.
 
-Reburn 3 is currently playable on Windows (and Wine) utilizing [Cxbx-Reloaded](https://github.com/Cxbx-Reloaded/Cxbx-Reloaded) as a compatibility layer (see [Proof of Concept](https://github.com/reburndev/reburn3/releases/tag/proof-of-concept)). Eventually, as the game becomes fully reimplemented, it will become a fully portable/independent codebase with no dependency on any compatibility layers, however that will be fairly late in the process.
+The import manifest distinguishes 129 function exports from 18 data exports;
+unsupported data reads/writes fault on protected pages. The runtime also checks
+28 RenderWare signatures/pointers and locates 12 callback slots, without
+installing hooks whose calling conventions have not yet been verified.
 
-## Current architecture
+It does **not** render the frontend or run gameplay yet. Xbox thread startup,
+FS/TLS/SEH, kernel services, filesystem I/O, graphics, audio, input, networking,
+and movie playback still need native implementations. The current executable is
+a Windows/x86 research runtime, not yet the final portable reimplementation.
 
-Reburn now has a platform-neutral `reburn_core` library for the first pieces of
-that migration:
+See [MIGRATION.md](MIGRATION.md) for the architectural boundary and milestones.
 
-- safe Xbox `D:` and `\Device\CdRom0` asset-path mapping;
-- deterministic, case-insensitive game-asset catalogs;
-- bounded XMV v2/v4 container and frame metadata parsing; and
-- movie classification/policy that distinguishes finite cinematics from the
-  looping frontend, credits, and track movies.
+PC enhancement priorities are higher internal resolution, real widescreen and
+high refresh with correct timing. HDR follows those priorities; none is active
+in this image-preparation milestone.
 
-The Windows launcher validates the selected game tree and the supported NTSC-U
-1.0 `default.xbe` before Cxbx starts. By default, Reburn redirects the game's 80
-finite movie path-table entries to the stock silent `ovid/englis30.xmv` clip and
-sets their separate `movie.xwb` cue entries to the game's no-audio sentinel.
-The original files remain unchanged, while `_FEMain.xmv`, credits, and all track
-movies retain their original looping paths and cue policy. Set
-`REBURN_MOVIE_MODE=original` before launching to disable both redirects.
+## Why preserve RenderWare
 
-The default path is still an incremental compatibility-layer boundary. Cxbx owns
-XBE execution, game filesystem calls, XMV video decoding/rendering,
-`movie.xwb` audio, graphics, input, and all game code which has not been
-reimplemented. See [MIGRATION.md](MIGRATION.md) for the replacement order.
+Burnout's RenderWare implementation is statically linked into the XBE and much
+of the game's behavior is built around its object model, pipelines, streaming,
+and render lists. Reburn therefore keeps the original game and RenderWare logic
+executing, then replaces the Xbox device/backend leaves with a native PC
+renderer.
 
-An opt-in native movie bridge is now available for development. Set
-`REBURN_MOVIE_MODE=native`, `REBURN_FFMPEG_PATH` to an FFmpeg executable, and
-optionally `REBURN_NATIVE_MOVIE_ID` (the default is finite movie ID 19). The
-launcher validates the selected XMV, decodes it through FFmpeg, and displays
-BGRA frames in a sibling overlay while the injected x86 hook supplies the game
-movie lifecycle. This is intentionally not the default: only the selected
-finite movie is bridged, looping movies and the rest of the game remain
-Cxbx-owned, and a full in-game smoke test is still required before removing
-the compatibility-layer movie path. The decoder can be exercised without
-booting the game:
+The first graphics target is the authentic frontend path:
 
-```powershell
-build\Release\reburn3-movie-probe.exe `
-  --ffmpeg "C:\path\to\ffmpeg.exe" `
-  --input "D:\path\to\Burnout 3\XBOX\ovid\englis30.xmv"
+```text
+original game/UI code
+  -> original RenderWare camera and render-list code
+  -> checked RenderWare device + semantic Xbox D3D boundary
+  -> native PC renderer
 ```
+
+That preserves the real menus, state transitions, assets, animation, and draw
+ordering. It also gives later source rewrites a behavioral reference instead of
+requiring guessed replacements up front.
+
+## Original game requirement
+
+No copyrighted game files are included. The runtime currently accepts only this
+known retail image:
+
+- Title ID: `0x4541005B`
+- File size: `4,308,992` bytes
+- SHA-256: `9f497acd82adb8edfb72cc31aeeb35010b45d32b13a3f1fc6540717ff24d13f9`
+
+Copy `reburn3.ini.example` to `reburn3.ini` beside the executable and point it
+at your own original game folder, or pass `--xbe`/`--game-root` explicitly.
 
 ## Build
 
-Configure a 32-bit Windows build with Visual Studio 2022:
+The original-code runtime requires a 32-bit Visual Studio 2022 build:
 
 ```powershell
 cmake -S . -B build -A Win32 -DBUILD_TESTING=ON
@@ -71,52 +87,54 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-`build/Release` contains the launcher, injection DLL, and native inspector. The
-portable core, inspector, and tests also build without the Windows launcher on
-non-Windows hosts.
+The two runtime files must remain together:
 
-Inspect an original game folder without starting Cxbx:
+- `build/Release/reburn3.exe` — tiny low-address, no-CRT loader;
+- `build/Release/reburn3host.dll` — verified-XBE host runtime.
+
+Safe non-execution checks:
 
 ```powershell
-build\Release\reburn3-inspect.exe --game-root "D:\path\to\Burnout 3"
+build\Release\reburn3.exe `
+  --xbe "D:\path\to\Burnout 3\XBOX\default.xbe" `
+  --verify-only
+
+build\Release\reburn3.exe `
+  --xbe "D:\path\to\Burnout 3\XBOX\default.xbe" `
+  --prepare
 ```
 
-Add `--json` for machine-readable output. No original game assets or generated
-movie files are stored in this repository.
+`--verify-only` parses and authenticates the image. `--prepare` additionally
+maps it and installs strict kernel boundaries, but does not call the original
+entry point. Safe verification is the default when no mode is supplied.
 
-## PC display profile (no game boot required to configure)
+The platform-neutral `reburn_core` and `reburn3-inspect` tool continue to provide
+bounded Xbox path/catalog and XMV metadata parsing. The former Cxbx launcher and
+movie experiment are retained only as an opt-in reference build:
 
-Copy `reburn3.ini.example` to `reburn3.ini` beside `reburn3.exe`. The
-compatibility-safe default, used when no INI exists, remains 640x480 with a 4:3
-child surface. A 1080p widescreen profile looks like this:
-
-```ini
-[display]
-width=1920
-height=1080
-aspect=16:9
-fullscreen=false
-vsync=true
-fps_cap=144
+```powershell
+cmake -S . -B build-legacy -A Win32 -DREBURN_BUILD_LEGACY_CXBX=ON
 ```
 
-`fullscreen=true` selects a borderless monitor-sized window. `aspect=4:3`
-pillarboxes a legacy game surface inside a wide client; `16:9` fills a 16:9
-surface; and `stretch` opts into scaling without aspect preservation. Width and
-height are bounded to safe PC ranges and must be provided together.
-`fps_cap=0` leaves the future native present backend uncapped/backend-defined.
+They are not the main runtime and are not a completion baseline.
 
-This profile currently controls the Reburn launcher window and child layout.
-It does not patch Cxbx's XDK vblank, simulation clock, or D3D present interval,
-and the game's compatibility-layer path therefore remains timing-bound by Cxbx
-and the original 60 Hz assumptions. The validated FPS value is a native-renderer
-configuration seam, not a claim that the current Cxbx build already runs the
-game simulation at 120/144/240 Hz. Environment variables with the old
-`REBURN_WIDTH`, `REBURN_HEIGHT`, `REBURN_ASPECT`, `REBURN_FULLSCREEN`,
-`REBURN_VSYNC`, and `REBURN_FPS_CAP` names remain available when no INI is
-present for automation. The native movie bridge likewise keeps the source XMV
-cadence at 30 fps; a faster monitor must not duplicate movie frames.
+## Project standard
+
+A milestone is reported at the strongest level actually tested:
+
+- build/static analysis;
+- parser or synthetic tests;
+- verified original-data integration;
+- mapped but not executed;
+- original-code execution to a named boundary; or
+- visible runtime behavior.
+
+A successful compile, synthetic frame, replacement menu, or fallback clip is
+not treated as original game execution.
 
 ## Support
 
-If you'd like to help this project continue, I have a [Patreon](https://www.patreon.com/mattkc), and also regularly show progress of my work on [YouTube](https://www.youtube.com/mattkc) and [Twitch](https://twitch.tv/mattkclive).
+If you'd like to help the original project continue, see
+[MattKC's Patreon](https://www.patreon.com/mattkc),
+[YouTube](https://www.youtube.com/mattkc), and
+[Twitch](https://twitch.tv/mattkclive).

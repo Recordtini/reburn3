@@ -1,89 +1,116 @@
-# Reburn 3 migration direction
+# Original-code runtime and native backend migration
 
-Reburn remains an incremental, source-level reimplementation that uses Cxbx to
-run every game subsystem which has not yet been replaced. A change only counts
-as progress when the normal Burnout 3 boot still works after it is applied.
+The long-term goal remains a portable source reimplementation of Burnout 3.
+The current Windows/x86 runtime is an intermediate step: load the verified
+original executable, preserve its game and RenderWare control flow, and replace
+Xbox platform services at identified boundaries. It is not yet the finished
+independent codebase.
 
-## Useful material from the recomp work
+## Current evidence
 
-- XBE parsing, section layout, function discovery, and named-address evidence.
-- Original-data format research for TXD, streamed track data, BGV, and AWD.
-- Small algorithms that can be separated from the recomp's custom D3D, APU,
-  kernel, and emulated-memory layers and validated against original assets.
-- XboxRecomp tooling for disassembly and call-graph investigation.
+The runtime parses the supported retail XBE, maps its 17 sections at their
+original addresses, prepares its 147 kernel imports, and applies section
+protections. `--verify-only` and `--prepare` do not execute game instructions.
+Eight Win32 test suites pass, including synthetic kernel-call and data-fault
+boundaries. The real-image map-only check passes. Verification also checks all
+147 canonical import identities and 28 RenderWare signatures/pointers, locating
+12 candidate callback slots without installing hooks.
 
-## Material that does not belong in Reburn
+The explicit entry-to-thread-bootstrap mode is experimental and has not been
+executed. No original RenderWare initialization, frontend rendering, or gameplay
+has been demonstrated by this runtime. Game launches remain outside the current
+validation pass.
 
-- Generated translated functions or the global emulated-register state.
-- Stubbed kernel/D3D calls and forced game-state transitions.
-- The replacement frontend, captured push-buffer replay, or guessed renderer.
-- Claims based only on a successful compile or a synthetic frame.
+## Original code and replacement boundaries
 
-## Migration order
+Burnout's RenderWare 3.6 implementation is statically linked into the XBE. Keep
+its object model, cameras, worlds, atomics, materials, streams, and game-facing
+control flow. The native renderer will implement the Xbox device callbacks and
+the semantic graphics operations reached by Criterion's render-list code.
 
-1. Keep the existing Cxbx launch and game boot as the regression baseline.
-2. Identify the exact supported XBE before installing address-based hooks.
-3. Replace blind writes with named, reversible, logged patches.
-4. Port asset parsers as platform-independent libraries with fixture tests.
-5. Hook one game subsystem at a time and compare it with the original runtime.
-6. Remove a Cxbx dependency only after the replacement passes the same boot and
-   gameplay path that the original subsystem handled.
+The original frontend also reaches Xbox D3D operations through Criterion's
+render-list flush, bypassing RenderWare's public Im2D callbacks. Replacing only
+the Im2D table cannot cover that path. Every interception therefore needs exact
+binary evidence and a verified calling convention before installation.
 
-The first slice implements steps 2 and 3 structurally: the known NTSC-U address
-profile is centralized, writes use protected patching with instruction-cache
-flushes, and injection no longer stops on a debug message box.
+The target flow is:
 
-The later RenderWare `CB3GraphicsManager` replacement is deliberately disabled
-by default. The November 2023 release that reaches the original game UI only
-installs the six boot patches; enabling the replacement currently introduces a
-null-address crash on the tested setup. It can be built for isolated development
-with `-DREBURN_REPLACE_GRAPHICS_MANAGER=ON`, but must pass the normal boot path
-before becoming the default.
+```text
+original game and frontend update
+  -> original RenderWare camera/render-list code
+  -> verified device and semantic graphics boundaries
+  -> native PC renderer and presentation
+```
 
-## First portable subsystem seam: assets and movies
+No replacement menu, forced race state, captured push-buffer replay, empty
+translated function, or fallback asset is accepted as original game behavior.
+Unsupported platform operations must stop with useful diagnostics.
 
-`reburn_core` now owns host-independent Xbox path normalization, safe
-case-insensitive resolution, deterministic install catalogs, bounded XMV v2/v4
-metadata parsing, and movie playback policy. `reburn3-inspect` exercises this
-code directly against an original game folder without loading Cxbx.
+## Windows image layout
 
-The launcher derives the disc root from the selected `default.xbe`, excludes
-unrecognized top-level folders from the live catalog, validates the stock short
-fallback movie, and publishes a small inherited launch configuration. The
-injector performs no filesystem scan under loader lock.
+A tiny no-CRT `reburn3.exe` reserves low addresses through a 128 MiB PE section.
+It transfers control to `reburn3host.dll`, based at `0x10000000`. The host can
+then map the original XBE over the disposable loader at
+`0x00010000-0x00778200`. It must terminate the process rather than return through
+the overwritten loader.
 
-For the supported NTSC-U 1.0 image, `sub_000151D0` indexes a 129-entry XMV path
-table at `0x00383600` and a matching external `movie.xwb` cue table at
-`0x00383808`. The adjacent flags table at `0x00383A10` marks IDs 26
-(`Tracks/_FEMain.xmv`), 34 (`ovid/credits.xmv`), and 82-128 (track movies) as
-full-loop playback. Reburn checks the exact XBE SHA-256, original boot bytes,
-lookup instruction, table shapes, strings, loop flags, cue values, and sentinels
-before updating them. Only the 80 finite IDs are redirected to the stock silent
-3.634-second `D:\ovid\englis30.xmv` and cue 36 (the game's explicit no-audio
-sentinel); original game files are never renamed or overwritten.
+Windows import, debug, constant and resource metadata is placed above the low
+placeholder and checked for overlap before mapping. A process accepts only one
+mapped image; a second mapping attempt requires a fresh process.
 
-This moves discovery, path mapping, XMV container parsing, and movie selection
-policy outside Cxbx. An opt-in development bridge (`REBURN_MOVIE_MODE=native`)
-now validates one finite XMV, decodes it with an external FFmpeg process, and
-composites BGRA frames in a launcher-owned overlay. The selected movie's
-external `movie.xwb` cue is muted; looping movies, XWB parsing, and every other
-game subsystem remain Cxbx-owned. The bridge has standalone decoder/probe and
-build coverage, but it still needs a normal in-game smoke test before it can
-replace the compatibility-layer movie path or be enabled by default.
+The shared base address contains either the host's PE header or the guest's XBE
+header. Raw copies switch between them at execution boundaries. This mechanism
+has synthetic coverage; it does not by itself establish correct guest exception
+dispatch, concurrent execution, Xbox FS/TLS, or thread startup.
 
-## Display and timing boundary
+## Work sequence
 
-The launcher now has a platform-neutral display profile and aspect-fit math.
-`reburn3.ini` beside the launcher can specify `width=1920`, `height=1080`, and
-`aspect=16:9` for a native-size PC client window; the default profile still
-preserves the original 4:3 surface. Environment variables remain a fallback
-when no INI exists. The old absolute-address display writes remain disabled
-because they were not a verified renderer/timing seam. A `FramePacer` utility uses
-steady-clock/integer rational arithmetic for future native loops and for fixed
-rate media timestamps; it is deliberately not used to rewrite the game's XDK
-vblank or simulation clock.
+1. Validate the supported XBE, section layout, imports, and graphics boundary
+   metadata through read-only and map-only checks.
+2. Validate the original entry's first `PsCreateSystemThreadEx` request, stopping
+   before starting the guest thread.
+3. Implement the Xbox per-thread environment, FS/TLS, stack and exception
+   handling, then the platform services reached by original startup. Use one
+   canonical import manifest for names and function/data kinds; verify each
+   function ABI separately before implementing it.
+4. Reach original RenderWare initialization and original frontend draw
+   submissions. Install only checked callbacks and semantic graphics hooks.
+5. Render those submissions through a native PC backend, then advance into a
+   race. Resolve original texture formats, resource lifetimes, shader semantics,
+   depth/blending, and render ordering against live original behavior.
+6. Replace filesystem/streaming, input, audio and movies. FFmpeg remains a useful
+   decoder behind the original movie lifecycle; external XWB soundtracks require
+   a separate audio path.
+7. Replace original x86 subsystems with portable source in measured increments.
+   Keep the original execution path as a behavioral reference until it is no
+   longer needed.
 
-True high-FPS gameplay requires the native renderer to own D3D present and the
-simulation clock, with fixed-step or measured-step game logic validated against
-the original. Until that boundary is ported, a configured FPS cap is recorded
-as a PC profile but Cxbx remains responsible for the actual game cadence.
+True widescreen, higher internal resolution, and high refresh presentation need
+the native backend and verified camera/UI behavior. Higher simulation rates
+need separate timing work. An INI value alone does not establish either feature.
+
+## PC enhancement priorities
+
+After original scenes render correctly, prioritize higher internal resolution,
+real widescreen camera projection with correct UI placement, and high refresh
+presentation with verified simulation timing. Preserve the original simulation
+cadence unless its update logic is proven independent of frame count; investigate
+render interpolation before changing physics cadence.
+
+HDR follows those features. Plan explicit color spaces and floating-point scene
+buffers into the renderer, then implement and validate SDR and HDR tone mapping.
+Original SDR assets and clipped shader lighting require careful adaptation;
+an HDR swapchain alone is not an HDR lighting pipeline. None of these enhancements
+is active in the current preparation-only milestone.
+
+## Prior work
+
+The portable asset catalog, path mapping, XMV metadata and display/timing helpers
+remain useful tested components. The legacy Cxbx launcher and movie bridge can
+be built with `REBURN_BUILD_LEGACY_CXBX=ON` for reference. They are not linked
+into the default original-code runtime.
+
+The reconstructed frontend experiment is recoverable in the local Git stash.
+The existing generated recompilation is research material: its missing code,
+mixed replacements and shifted kernel mappings must not become silent runtime
+behavior in this implementation.

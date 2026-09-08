@@ -12,6 +12,11 @@ set(CMAKE_IMPORT_LIBRARY_PREFIX "")
 
 option(REBURN_UNICODE "Enable Unicode on Windows" ON)
 option(
+  REBURN_BUILD_LEGACY_CXBX
+  "Build the superseded Cxbx launcher and native-movie experiment"
+  OFF
+)
+option(
   REBURN_REPLACE_GRAPHICS_MANAGER
   "Enable the experimental RenderWare graphics-manager replacement"
   OFF
@@ -26,6 +31,9 @@ add_library(reburn_core STATIC
   src/core/movies/xmv.cpp
   src/core/movies/movie_catalog.cpp
   src/core/time/frame_pacer.cpp
+  src/xbe/xbe_image.cpp
+  src/original/burnout3_kernel_manifest.cpp
+  src/original/burnout3_renderware_profile.cpp
 )
 
 target_compile_features(reburn_core PUBLIC cxx_std_17)
@@ -67,9 +75,114 @@ if (BUILD_TESTING)
   target_compile_features(reburn_display_timing_tests PRIVATE cxx_std_17)
   target_link_libraries(reburn_display_timing_tests PRIVATE reburn_core)
   add_test(NAME reburn_display_timing COMMAND reburn_display_timing_tests)
+
+  add_executable(reburn_xbe_core_tests
+    src/xbe/xbe_image_tests.cpp
+  )
+  target_compile_features(reburn_xbe_core_tests PRIVATE cxx_std_17)
+  target_link_libraries(reburn_xbe_core_tests PRIVATE reburn_core)
+  add_test(NAME reburn_xbe_core COMMAND reburn_xbe_core_tests)
+
+  add_executable(reburn_kernel_manifest_tests
+    src/original/burnout3_kernel_manifest_tests.cpp)
+  target_link_libraries(reburn_kernel_manifest_tests PRIVATE reburn_core)
+  add_test(NAME reburn_kernel_manifest COMMAND reburn_kernel_manifest_tests)
+
+  add_executable(reburn_renderware_profile_tests
+    src/original/burnout3_renderware_profile_tests.cpp)
+  target_link_libraries(reburn_renderware_profile_tests PRIVATE reburn_core)
+  add_test(NAME reburn_renderware_profile COMMAND reburn_renderware_profile_tests)
 endif()
 
 if (WIN32)
+  if (MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    add_executable(reburn3_loader
+      src/original/original_loader_win32.cpp
+    )
+    set_target_properties(reburn3_loader PROPERTIES OUTPUT_NAME "reburn3")
+    target_compile_features(reburn3_loader PRIVATE cxx_std_17)
+    target_compile_definitions(reburn3_loader PRIVATE NOMINMAX)
+    target_compile_options(reburn3_loader PRIVATE /GS- /sdl-)
+    target_link_libraries(reburn3_loader PRIVATE kernel32)
+
+    # Windows must reserve the original Xbox address space before it installs
+    # process-wide NLS mappings in that range. This deliberately tiny loader
+    # owns 0x00010000 and a 128 MiB uninitialized placeholder, then transfers
+    # control to the high-address host DLL. The host never returns after it
+    # maps the XBE over this image.
+    target_link_options(reburn3_loader PRIVATE
+      /BASE:0x10000
+      /FIXED
+      /DYNAMICBASE:NO
+      /LARGEADDRESSAWARE
+      /NODEFAULTLIB
+      /ENTRY:ReburnRawMain
+      /STACK:65536,65536
+      /SUBSYSTEM:CONSOLE
+      /MERGE:.text=.zcode
+      /MERGE:.rdata=.zmeta
+      /SECTION:.zmeta,R
+      /DEBUG:NONE
+    )
+
+    add_library(reburn3_host SHARED
+      src/original/guest_image_win32.cpp
+      src/original/guest_image_win32.h
+      src/original/guest_header_switch_win32.cpp
+      src/original/guest_header_switch_win32.h
+      src/original/kernel_thunks_win32.cpp
+      src/original/kernel_thunks_win32.h
+      src/original/reburn3_original_main.cpp
+      src/original/reburn3host.def
+    )
+    set_target_properties(reburn3_host PROPERTIES OUTPUT_NAME "reburn3host")
+    add_dependencies(reburn3_loader reburn3_host)
+    target_compile_features(reburn3_host PRIVATE cxx_std_17)
+    target_compile_definitions(reburn3_host PRIVATE NOMINMAX)
+    target_compile_options(reburn3_host PRIVATE /W4 /permissive-)
+    target_link_libraries(reburn3_host PRIVATE
+      reburn_core
+      comdlg32
+      shell32
+    )
+
+    # Keep all host code and state outside the low image that the original XBE
+    # replaces, and fail instead of relocating into guest memory.
+    target_link_options(reburn3_host PRIVATE
+      /BASE:0x10000000
+      /DYNAMICBASE:NO
+      /FIXED
+    )
+
+    if (BUILD_TESTING)
+      add_executable(reburn_guest_header_switch_tests
+        src/original/guest_header_switch_win32.cpp
+        src/original/guest_header_switch_win32.h
+        src/original/guest_header_switch_tests.cpp
+      )
+      target_compile_features(
+        reburn_guest_header_switch_tests PRIVATE cxx_std_17)
+      target_compile_options(
+        reburn_guest_header_switch_tests PRIVATE /W4 /permissive-)
+      add_test(
+        NAME reburn_guest_header_switch
+        COMMAND reburn_guest_header_switch_tests)
+
+      add_executable(reburn_kernel_boundary_tests
+        src/original/kernel_boundary_tests.cpp
+        src/original/kernel_thunks_win32.cpp
+        src/original/guest_header_switch_win32.cpp)
+      target_compile_definitions(reburn_kernel_boundary_tests PRIVATE NOMINMAX)
+      target_compile_options(reburn_kernel_boundary_tests PRIVATE /W4 /permissive-)
+      target_link_libraries(reburn_kernel_boundary_tests PRIVATE reburn_core)
+      add_test(NAME reburn_kernel_boundary COMMAND reburn_kernel_boundary_tests)
+    endif()
+  else()
+    message(STATUS
+      "reburn3 original-code target requires a 32-bit MSVC configuration")
+  endif()
+
+  if (REBURN_BUILD_LEGACY_CXBX)
   add_library(reburn_movie_host STATIC
     src/movies/ffmpeg_process_decoder.cpp
     src/movies/ffmpeg_process_decoder.h
@@ -94,7 +207,7 @@ if (WIN32)
   target_compile_features(reburn3_movie_probe PRIVATE cxx_std_17)
   target_link_libraries(reburn3_movie_probe PRIVATE reburn_movie_host)
 
-  add_executable(reburn3 WIN32
+  add_executable(reburn3_legacy WIN32
     src/define.cpp
     src/main.cpp
     src/res/res.rc
@@ -109,9 +222,10 @@ if (WIN32)
     src/game/xbe_profile.h
   )
 
-  target_compile_features(reburn3 PRIVATE cxx_std_17)
-  target_compile_definitions(reburn3 PRIVATE NOMINMAX)
-  target_link_libraries(reburn3 PRIVATE
+  set_target_properties(reburn3_legacy PROPERTIES OUTPUT_NAME "reburn3-cxbx")
+  target_compile_features(reburn3_legacy PRIVATE cxx_std_17)
+  target_compile_definitions(reburn3_legacy PRIVATE NOMINMAX)
+  target_link_libraries(reburn3_legacy PRIVATE
     reburn_core
     reburn_movie_host
     bcrypt
@@ -185,7 +299,8 @@ if (WIN32)
   endif()
 
   if (REBURN_UNICODE)
-    target_compile_definitions(reburn3 PRIVATE UNICODE _UNICODE)
+    target_compile_definitions(reburn3_legacy PRIVATE UNICODE _UNICODE)
     target_compile_definitions(reburn3inject PRIVATE UNICODE _UNICODE)
+  endif()
   endif()
 endif()

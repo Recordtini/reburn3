@@ -22,7 +22,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Test portable core
+      - name: Test core and synthetic runtime boundaries
         run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Upload Windows binaries
@@ -31,9 +31,9 @@ jobs:
           name: reburn3-windows
           path: |
             build/Release/reburn3.exe
-            build/Release/reburn3inject.dll
+            build/Release/reburn3host.dll
             build/Release/reburn3-inspect.exe
-            build/Release/reburn3-movie-probe.exe
+            reburn3.ini.example
 
   portable:
     runs-on: ubuntu-latest
