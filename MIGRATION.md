@@ -102,7 +102,17 @@ offset `0x28`. The start routine at `0x001D2793` also reads `fs:[0x20]` and
 `fs:[4]` before calling `0x00156400`. Those original reads cannot safely run
 against Windows' native thread layout. Establish and synthetically validate
 the guest thread environment and host/guest exception transitions before
-enabling this path; do not skip these routines to force the menu.
+enabling general startup; do not skip these routines to force the menu.
+
+The bounded system-thread probe now executes the early TLS setup and uncontended
+critical-section operations using three temporary, byte-checked FS MOV redirects.
+It reaches original `0x001D3F34`, which faults on `XboxHardwareInfo` ordinal 322.
+This does not implement general thread execution. The next XAPI initializer at
+`0x001D3F2F` selects Xbox-kernel hotpatch addresses, uses CLI/STI, and can call
+`0x001D3ECB`, which reads the Xbox kernel PE at `0x8001003C`. Simply inventing a
+hardware/version value will not provide a native PC implementation. This
+platform-initialization routine needs a source-level native equivalent together
+with the process/thread and memory services its subsequent initialization uses.
 
 Networking is excluded from the playable-build work sequence. It is optional
 end-stage work, if pursued at all, and no P2P/online multiplayer is planned.

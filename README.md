@@ -28,6 +28,12 @@ The current direct-execution milestone can:
 - install fail-closed boundaries for all 147 imported kernel ordinals; and
 - apply the original section protection map without executing game code.
 
+Explicit execution probes have now also reached the original thread-creation
+call, then executed original system-thread TLS initialization and uncontended
+critical-section enter/leave. The latter enters the original start routine and
+stops on the unsupported `XboxHardwareInfo` data read at `0x001D3F34` (ordinal
+322). This is original-code execution evidence, not menu rendering.
+
 The import manifest distinguishes 129 function exports from 18 data exports;
 unsupported data reads/writes fault on protected pages. The runtime also checks
 28 RenderWare signatures/pointers and locates 12 callback slots, without
@@ -148,6 +154,20 @@ build\Release\reburn3.exe `
 `--verify-only` parses and authenticates the image. `--prepare` additionally
 maps it and installs strict kernel boundaries, but does not call the original
 entry point. Safe verification is the default when no mode is supplied.
+
+Opt-in execution diagnostics (these do execute original instructions):
+
+```powershell
+build\Release\reburn3.exe --execute-entry-to-thread-bootstrap
+build\Release\reburn3.exe --execute-system-thread-to-boundary
+```
+
+The second probe checks and temporarily redirects exactly three early FS MOV
+instructions into private guest state, then restores their original bytes. It
+keeps the Windows exception chain untouched. It requires an empty original TLS
+callback list and an inaccessible next kernel-data boundary; it cannot run an
+arbitrary guest thread. Contended locks, general FS/TLS, and guest exception
+dispatch remain unsupported. Original game files on disk are not patched.
 
 The platform-neutral `reburn_core` and `reburn3-inspect` tool continue to provide
 bounded Xbox path/catalog and XMV metadata parsing. The former Cxbx launcher and

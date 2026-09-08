@@ -1,6 +1,7 @@
 #include "kernel_thunks_win32.h"
 #include "guest_header_switch_win32.h"
 #include "burnout3_kernel_manifest.h"
+#include "critical_section.h"
 
 #include <Windows.h>
 
@@ -27,6 +28,7 @@ ThreadBootstrapRequest g_threadBootstrap = {};
 uint32_t g_unsupportedOrdinal = 0;
 uint32_t g_exceptionAddress = 0;
 uint32_t g_faultAddress = 0;
+uint32_t g_currentGuestThread = 0;
 KernelThunkArena *g_activeArena = nullptr;
 uintptr_t g_dataTrapBase = 0;
 size_t g_dataTrapSize = 0;
@@ -58,6 +60,17 @@ bool IsWritableRange(uint32_t address, size_t size)
          address >= begin && static_cast<uint64_t>(address) + size <= end;
 }
 
+bool IsReadableRange(uint32_t address, size_t size)
+{
+  MEMORY_BASIC_INFORMATION region{};
+  if (address < 0x10000 || size == 0 ||
+      VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) != sizeof(region)) return false;
+  const uint64_t end = uint64_t(reinterpret_cast<uintptr_t>(region.BaseAddress)) + region.RegionSize;
+  return region.State == MEM_COMMIT && (region.Protect & (PAGE_GUARD|PAGE_NOACCESS)) == 0 &&
+    (region.Protect & (PAGE_READONLY|PAGE_READWRITE|PAGE_WRITECOPY|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY)) != 0 &&
+    uint64_t(address)+size <= end;
+}
+
 [[noreturn]] void RaiseBoundary(DWORD code, ULONG_PTR value)
 {
   const ULONG_PTR arguments[] = {value};
@@ -76,6 +89,24 @@ extern "C" [[noreturn]] void __cdecl UnsupportedKernelImport(
 }
 
 #if defined(_MSC_VER) && defined(_M_IX86)
+
+extern "C" void __stdcall NativeEnterCriticalSection(uint32_t address)
+{
+  RestoreHostHeaderRaw();
+  if (!IsWritableRange(address,sizeof(GuestCriticalSection)) ||
+      !EnterUncontended(*reinterpret_cast<GuestCriticalSection*>(address),g_currentGuestThread))
+    UnsupportedKernelImport(277);
+  ActivateGuestHeaderRaw();
+}
+
+extern "C" void __stdcall NativeLeaveCriticalSection(uint32_t address)
+{
+  RestoreHostHeaderRaw();
+  if (!IsWritableRange(address,sizeof(GuestCriticalSection)) ||
+      !LeaveUncontended(*reinterpret_cast<GuestCriticalSection*>(address),g_currentGuestThread))
+    UnsupportedKernelImport(294);
+  ActivateGuestHeaderRaw();
+}
 
 extern "C" [[noreturn]] uint32_t __stdcall CapturePsCreateSystemThreadEx(
   uint32_t threadHandleAddress,
@@ -310,6 +341,10 @@ bool KernelThunkArena::Install(
       ++dataIndex;
     } else if (slots[index].ordinal == kPsCreateSystemThreadExOrdinal) {
       handler = captureAddress;
+    } else if (slots[index].ordinal == 277) {
+      handler = reinterpret_cast<uintptr_t>(&NativeEnterCriticalSection);
+    } else if (slots[index].ordinal == 294) {
+      handler = reinterpret_cast<uintptr_t>(&NativeLeaveCriticalSection);
     }
     installedValues_[index] = static_cast<uint32_t>(handler);
   }
@@ -385,7 +420,8 @@ void KernelThunkArena::Reset()
   dataAllocationSize_ = 0;
 }
 
-GuestStop ExecuteToFirstThreadBootstrap(uint32_t entryPoint) noexcept
+static GuestStop ExecuteBoundary(uint32_t entryPoint,
+  const ThreadBootstrapRequest *thread) noexcept
 {
   GuestStop result = {};
 
@@ -418,7 +454,13 @@ GuestStop ExecuteToFirstThreadBootstrap(uint32_t entryPoint) noexcept
     const auto entry = reinterpret_cast<void (__cdecl *)(void)>(
       static_cast<uintptr_t>(entryPoint));
     ActivateGuestHeaderRaw();
-    entry();
+    if (thread == nullptr) {
+      entry();
+    } else {
+      const auto system = reinterpret_cast<void (__stdcall *)(uint32_t, uint32_t)>(
+        static_cast<uintptr_t>(entryPoint));
+      system(thread->startRoutine, thread->startContext);
+    }
     RestoreHostHeaderRaw();
     result.reason = GuestStopReason::UnexpectedReturn;
   }
@@ -443,6 +485,101 @@ GuestStop ExecuteToFirstThreadBootstrap(uint32_t entryPoint) noexcept
   RestoreHostHeaderRaw();
   InterlockedExchange(&g_guestBoundaryActive, 0);
   return result;
+#endif
+}
+
+GuestStop ExecuteToFirstThreadBootstrap(uint32_t entryPoint) noexcept
+{
+  return ExecuteBoundary(entryPoint, nullptr);
+}
+
+GuestStop ExecuteSystemRoutineToFirstKernelBoundary(
+  const ThreadBootstrapRequest &request) noexcept
+{
+  GuestStop rejected{};
+  rejected.reason = GuestStopReason::HostException;
+  rejected.exceptionCode = ERROR_INVALID_DATA;
+#if defined(_MSC_VER) && defined(_M_IX86)
+  // This exact title's early routine copies zero template bytes and zero-fills
+  // 144 TLS bytes. Only the three FS operations before RtlEnterCriticalSection
+  // are redirected. Only uncontended critical sections may return to the guest.
+  if (request.systemRoutine != 0x001D1818 || request.startRoutine != 0x001D2793 ||
+      request.guestReturnAddress != 0x001D18EF || request.startContext != 0 ||
+      g_activeArena == nullptr || g_guestBoundaryActive != 0) return rejected;
+  if (!IsReadableRange(0x0036BF7C,20) || !IsReadableRange(0x001D1631,6) ||
+      !IsReadableRange(0x0036B880,4)) return rejected;
+  const auto* tls = reinterpret_cast<const uint32_t*>(0x0036BF7C);
+  if (tls[0] != 0 || tls[1] != 0 || tls[4] != 144) return rejected;
+  // Do not let this bounded probe fall through into the unprepared title thread
+  // if somebody later implements its first kernel boundary.
+  const auto* firstCall = reinterpret_cast<const uint8_t*>(0x001D1631);
+  const uint8_t expectedCall[]{0xFF,0x15,0x80,0xB8,0x36,0x00};
+  if (std::memcmp(firstCall, expectedCall, sizeof(expectedCall)) != 0) return rejected;
+  if (*reinterpret_cast<const uint32_t*>(0x36B880) != reinterpret_cast<uintptr_t>(&NativeEnterCriticalSection)) return rejected;
+  // No unverified TLS callback or further start-routine code may run. The first
+  // XAPI initialization read must still hit an inaccessible kernel data export.
+  if (!IsReadableRange(0x3C0194,8) || !IsReadableRange(0x36B8D0,4) || !IsReadableRange(0x1D3F2F,7)) return rejected;
+  const auto* callbacks=reinterpret_cast<const uint32_t*>(0x3C0194);
+  if (callbacks[0]!=0x3C0194 || callbacks[1]!=0x3C0194) return rejected;
+  const uint8_t expectedRead[]{0xA1,0xD0,0xB8,0x36,0,0x8B,0};
+  if (std::memcmp(reinterpret_cast<const void*>(0x1D3F2F),expectedRead,7)!=0) return rejected;
+  const auto dataAddress=*reinterpret_cast<const uint32_t*>(0x36B8D0);
+  if (dataAddress<g_dataTrapBase || dataAddress-g_dataTrapBase>=g_dataTrapSize ||
+      IsReadableRange(dataAddress,4)) return rejected;
+
+  alignas(16) uint32_t tlsStorage[40]{};
+  for (auto& word : tlsStorage) word=0xA5A5A5A5;
+  alignas(16) uint32_t threadStorage[12]{};
+  threadStorage[10] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tlsStorage));
+  uint32_t threadPointer = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(threadStorage));
+  uint32_t exceptionHead = 0xFFFFFFFF;
+  struct Patch { uint32_t address; uint8_t original[6]; uint32_t* cell; };
+  Patch patches[]{
+    {0x00244789,{0x64,0xA1,0,0,0,0},&exceptionHead},
+    {0x002447B8,{0x64,0xA3,0,0,0,0},&exceptionHead},
+    {0x001D1828,{0x64,0xA1,0x28,0,0,0},&threadPointer}
+  };
+  // Full signature validation before writing any site. Replace segment-based
+  // MOV with equivalent absolute MOV + NOP; registers and flags are preserved.
+  for (const auto& p : patches) {
+    if (!IsReadableRange(p.address,6) || std::memcmp(reinterpret_cast<const void*>(p.address),p.original,6) != 0) return rejected;
+  }
+  size_t installed=0;
+  for (const auto& p : patches) {
+    auto* destination=reinterpret_cast<uint8_t*>(p.address);
+    DWORD oldProtect=0;
+    if (!VirtualProtect(destination,6,PAGE_EXECUTE_READWRITE,&oldProtect)) break;
+    uint8_t replacement[6]{p.original[1],0,0,0,0,0x90};
+    const auto address=static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p.cell));
+    std::memcpy(replacement+1,&address,4);
+    std::memcpy(destination,replacement,6);
+    DWORD ignored=0;
+    if (!VirtualProtect(destination,6,oldProtect,&ignored)) TerminateProcess(GetCurrentProcess(),ERROR_INVALID_ACCESS);
+    if (!FlushInstructionCache(GetCurrentProcess(),destination,6)) TerminateProcess(GetCurrentProcess(),ERROR_INVALID_ACCESS);
+    ++installed;
+  }
+  g_currentGuestThread=threadPointer;
+  GuestStop result = installed == 3 ? ExecuteBoundary(request.systemRoutine,&request) : rejected;
+  g_currentGuestThread=0;
+  for (size_t i=0;i<installed;++i) {
+    const auto& p=patches[i]; auto* destination=reinterpret_cast<uint8_t*>(p.address);
+    DWORD oldProtect=0,ignored=0;
+    if (!VirtualProtect(destination,6,PAGE_EXECUTE_READWRITE,&oldProtect)) TerminateProcess(GetCurrentProcess(),ERROR_INVALID_ACCESS);
+    std::memcpy(destination,p.original,6);
+    if (!VirtualProtect(destination,6,oldProtect,&ignored)) TerminateProcess(GetCurrentProcess(),ERROR_INVALID_ACCESS);
+    if (!FlushInstructionCache(GetCurrentProcess(),destination,6)) TerminateProcess(GetCurrentProcess(),ERROR_INVALID_ACCESS);
+  }
+  // Original startup must have installed its TLS self-pointer before the stop.
+  if (result.reason == GuestStopReason::UnsupportedKernelImport &&
+      tlsStorage[0] != static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tlsStorage+1))) return rejected;
+  if (result.reason == GuestStopReason::UnsupportedKernelImport) {
+    for (size_t i=1;i<=36;++i) if (tlsStorage[i]!=0) return rejected;
+    for (size_t i=37;i<40;++i) if (tlsStorage[i]!=0xA5A5A5A5) return rejected;
+  }
+  return result;
+#else
+  (void)request;
+  return rejected;
 #endif
 }
 

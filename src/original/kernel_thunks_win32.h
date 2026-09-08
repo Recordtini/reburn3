@@ -61,8 +61,8 @@ public:
   KernelThunkArena(KernelThunkArena &&other) = delete;
   KernelThunkArena &operator=(KernelThunkArena &&other) = delete;
 
-  // Replaces every supplied ordinal marker with either the one implemented
-  // milestone handler (PsCreateSystemThreadEx) or an ordinal-specific fatal
+  // Replaces supplied markers with bootstrap capture, bounded uncontended
+  // critical-section handlers, or an ordinal-specific fatal
   // trampoline. Data imports point at inaccessible, ordinal-specific pages.
   // Only one arena may own the process-wide diagnostic boundary at a time.
   bool Install(
@@ -87,6 +87,13 @@ private:
 // function is intentionally separate from loading/mapping so validation and
 // image preparation never execute the title accidentally.
 GuestStop ExecuteToFirstThreadBootstrap(uint32_t entryPoint) noexcept;
+
+// Bounded next stage: preserve original system-routine control flow through TLS
+// initialization and uncontended locking, stopping at unsupported kernel data.
+// Requires the fully verified retail image mapped by the host. This is not a
+// general thread implementation and does not enable game startup beyond it.
+GuestStop ExecuteSystemRoutineToFirstKernelBoundary(
+  const ThreadBootstrapRequest &request) noexcept;
 
 } // namespace reburn::original
 

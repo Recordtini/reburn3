@@ -3,6 +3,7 @@
 #include <iostream>
 #include "kernel_thunks_win32.h"
 #include "guest_header_switch_win32.h"
+#include "critical_section.h"
 
 namespace {
 using namespace reburn::original;
@@ -59,6 +60,19 @@ int main() {
   Check(slots == installed, "competitor leaves owner intact");
 
   auto stop = Execute(Bootstrap);
+  GuestCriticalSection critical{{},-1,0,0};
+  Check(EnterUncontended(critical,42) && EnterUncontended(critical,42) && critical.recursionCount==2,
+        "critical section acquisition and recursion");
+  Check(!EnterUncontended(critical,43) && critical.recursionCount==2 && critical.owningThread==42,
+        "contention rejected without modification");
+  Check(!LeaveUncontended(critical,43) && critical.recursionCount==2,
+        "nonowner release rejected");
+  Check(LeaveUncontended(critical,42) && LeaveUncontended(critical,42) &&
+        critical.lockCount==-1 && critical.recursionCount==0 && critical.owningThread==0,
+        "recursive release restores unlocked state");
+  Check(!LeaveUncontended(critical,42),"double release rejected");
+  Check(ExecuteSystemRoutineToFirstKernelBoundary({}).reason == GuestStopReason::HostException,
+        "system routine rejects unverified request without touching guest memory");
   Check(stop.reason == GuestStopReason::ThreadBootstrap, "bootstrap captured");
   Check(stop.thread.threadHandleAddress == 1 && stop.thread.threadExtensionSize == 2 &&
         stop.thread.kernelStackSize == 3 && stop.thread.tlsDataSize == 4 &&

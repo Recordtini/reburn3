@@ -40,6 +40,7 @@ enum class RunMode {
   VerifyOnly,
   PrepareOnly,
   ExecuteToThreadBootstrap,
+  ExecuteSystemThreadToBoundary,
 };
 
 struct Options {
@@ -60,6 +61,8 @@ void PrintUsage()
     << "  --prepare                             Map the XBE and strict thunks; execute nothing\n"
     << "  --execute-entry-to-thread-bootstrap   Run original bytes only to the first\n"
     << "                                        PsCreateSystemThreadEx request\n\n"
+    << "  --execute-system-thread-to-boundary   Then run original TLS setup to its\n"
+    << "                                        first unsupported kernel call\n\n"
     << "Path discovery without a command-line path:\n"
     << "  [game] root=... in reburn3.ini beside the EXE, then\n"
     << "  REBURN_GAME_ROOT, then a default.xbe file picker.\n";
@@ -88,7 +91,8 @@ bool ParseOptions(int argc, wchar_t **argv, Options &options, std::string &error
         options.gameRoot = std::move(value);
       }
     } else if (argument == L"--verify-only" || argument == L"--prepare" ||
-               argument == L"--execute-entry-to-thread-bootstrap") {
+               argument == L"--execute-entry-to-thread-bootstrap" ||
+               argument == L"--execute-system-thread-to-boundary") {
       if (modeWasSet) {
         error = "choose exactly one execution mode";
         return false;
@@ -98,6 +102,8 @@ bool ParseOptions(int argc, wchar_t **argv, Options &options, std::string &error
         options.mode = RunMode::PrepareOnly;
       } else if (argument == L"--execute-entry-to-thread-bootstrap") {
         options.mode = RunMode::ExecuteToThreadBootstrap;
+      } else if (argument == L"--execute-system-thread-to-boundary") {
+        options.mode = RunMode::ExecuteSystemThreadToBoundary;
       } else {
         options.mode = RunMode::VerifyOnly;
       }
@@ -429,7 +435,24 @@ int Run(const Options &options)
     return 6;
   }
 
-  std::cout << "Original thread-bootstrap boundary reached; game thread was not started.\n";
+  if (options.mode == RunMode::ExecuteSystemThreadToBoundary) {
+    const auto next = reburn::original::ExecuteSystemRoutineToFirstKernelBoundary(stop.thread);
+    std::cout << "Original system-routine stop: exception 0x" << std::hex << next.exceptionCode
+              << " at 0x" << next.exceptionAddress << ", accessed 0x" << next.faultAddress
+              << std::dec << ", ordinal " << next.unsupportedOrdinal;
+    if (const auto* definition = reburn::original::LookupBurnout3KernelImport(next.unsupportedOrdinal)) {
+      std::cout << " (" << definition->name << ")";
+    }
+    std::cout << '\n';
+    if (next.reason != reburn::original::GuestStopReason::UnsupportedKernelImport ||
+        next.unsupportedOrdinal != 322 || next.exceptionAddress != 0x001D3F34) {
+      std::cerr << "System-thread execution did not reach the expected original boundary.\n";
+      return 7;
+    }
+    std::cout << "Original TLS setup reached a strict kernel boundary. No frontend/gameplay yet.\n";
+  } else {
+    std::cout << "Original thread-bootstrap boundary reached; game thread was not started.\n";
+  }
   return 0;
 }
 
