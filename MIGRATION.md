@@ -91,6 +91,19 @@ need separate timing work. An INI value alone does not establish either feature.
 
 ## PC enhancement priorities
 
+The first playable target is the original interactive frontend/menu, not a race
+or a synthetic renderer window. The D3D11 frame path now supports normalized
+RGBA8 textures, straight-alpha composition, point/linear clamp sampling, ordered
+submissions and scissoring. This remains disconnected from guest execution.
+
+The startup blocker is concrete: the original system routine at `0x001D1818`
+reads `fs:[0x28]` at `0x001D1828`, then dereferences the thread TLS pointer at
+offset `0x28`. The start routine at `0x001D2793` also reads `fs:[0x20]` and
+`fs:[4]` before calling `0x00156400`. Those original reads cannot safely run
+against Windows' native thread layout. Establish and synthetically validate
+the guest thread environment and host/guest exception transitions before
+enabling this path; do not skip these routines to force the menu.
+
 Networking is excluded from the playable-build work sequence. It is optional
 end-stage work, if pursued at all, and no P2P/online multiplayer is planned.
 Only ABI-verified offline/unavailable status handling required by original local

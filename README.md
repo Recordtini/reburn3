@@ -73,7 +73,8 @@ requiring guessed replacements up front.
 ## Windows renderer groundwork
 
 The first native backend is D3D11, independent of Cxbx. `reburn_d3d11` currently
-provides an offscreen, indexed vertex-color triangle renderer, with an SDR RGBA8
+provides ordered offscreen indexed triangles, optional RGBA8 textures, point/linear
+clamp sampling, straight-alpha blending and per-draw clipping, with an SDR RGBA8
 target and CPU readback. It is not yet linked into the game host. Each probe call
 creates a fresh device; this is a correctness slice, not the eventual frame loop.
 
@@ -91,10 +92,19 @@ Xbox-specific raster offsets and actual game output still require validation.
 Neither command reads or executes the game. This proves native target resolution,
 **not** game widescreen, game rendering, or high-refresh timing.
 
-Textures, blend/depth state translation, Xbox shaders and original-call integration
-are still missing. The frontend also uses semantic Xbox D3D calls outside the
+Synthetic tests additionally check texture orientation, filtering, transparency,
+draw ordering, clipping and state changes. Frames are validated before GPU uploads;
+unknown states, malformed textures and nonfinite vertices are rejected.
+
+Xbox texture decoding, guest blend/depth state translation, Xbox shaders and
+original-call integration are still missing. The frontend also uses semantic Xbox D3D calls outside the
 public Im2D callbacks; installing Im2D hooks alone will not render it. No guessed
 hooks or handwritten menu are introduced by this backend.
+
+The next playable milestone is the original interactive menu. This requires both
+original thread/platform startup and authentic draw submission integration; the
+renderer tests are not a substitute for either. There is no menu-capable native
+EXE yet, and networking is not part of reaching this milestone.
 
 ## Original game requirement
 

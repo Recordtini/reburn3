@@ -35,6 +35,7 @@ add_library(reburn_core STATIC
   src/original/burnout3_kernel_manifest.cpp
   src/original/burnout3_renderware_profile.cpp
   src/render/im2d.cpp
+  src/render/frame.cpp
 )
 
 target_compile_features(reburn_core PUBLIC cxx_std_17)

@@ -1,4 +1,5 @@
 #include "render/im2d.h"
+#include "render/frame.h"
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -28,6 +29,18 @@ int main() {
         real(12,0); rejects(112,3,3,640);
         real(12,std::numeric_limits<float>::denorm_min()); rejects(112,3,3,640);
         real(12,1); real(0,std::numeric_limits<float>::quiet_NaN()); rejects(112,3,3,640);
+        Frame frame; frame.width=64; frame.height=48; ValidateFrame(frame);
+        Submission submission; submission.draw=d; frame.submissions.push_back(submission); ValidateFrame(frame);
+        auto badFrame = [&](Frame invalid) {
+            bool rejected=false; try { ValidateFrame(invalid); } catch (const std::invalid_argument&) { rejected=true; }
+            Require(rejected);
+        };
+        auto invalid=frame; invalid.submissions[0].texture=TextureRgba8{2,2,{0}}; badFrame(invalid);
+        invalid=frame; invalid.submissions[0].filter=static_cast<Filter>(999); badFrame(invalid);
+        invalid=frame; invalid.submissions[0].blend=static_cast<Blend>(999); badFrame(invalid);
+        invalid=frame; invalid.submissions[0].clip=ClipRect{0,0,65,48}; badFrame(invalid);
+        invalid=frame; invalid.submissions[0].draw.vertices[0].uv[0]=std::numeric_limits<float>::infinity(); badFrame(invalid);
+        invalid=frame; invalid.clear[0]=-1; badFrame(invalid);
         std::cout << "Im2D layout, topology, clip conversion and rejection tests passed\n";
         return 0;
     } catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
