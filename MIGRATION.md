@@ -91,6 +91,12 @@ need separate timing work. An INI value alone does not establish either feature.
 
 ## PC enhancement priorities
 
+Networking is excluded from the playable-build work sequence. It is optional
+end-stage work, if pursued at all, and no P2P/online multiplayer is planned.
+Only ABI-verified offline/unavailable status handling required by original local
+startup belongs in the platform-service work; do not implement connectivity or
+report successful online operations to bypass missing functionality.
+
 After original scenes render correctly, prioritize higher internal resolution,
 real widescreen camera projection with correct UI placement, and high refresh
 presentation with verified simulation timing. Preserve the original simulation

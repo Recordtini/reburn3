@@ -34,9 +34,14 @@ unsupported data reads/writes fault on protected pages. The runtime also checks
 installing hooks whose calling conventions have not yet been verified.
 
 It does **not** render the frontend or run gameplay yet. Xbox thread startup,
-FS/TLS/SEH, kernel services, filesystem I/O, graphics, audio, input, networking,
+FS/TLS/SEH, kernel services, filesystem I/O, graphics, audio, input,
 and movie playback still need native implementations. The current executable is
 a Windows/x86 research runtime, not yet the final portable reimplementation.
+
+Offline play is the target. Networking is optional, deferred until the very end
+if pursued at all; P2P and online multiplayer are not planned. If original startup
+requires network-status calls, implement only verified offline/unavailable
+responses needed for local play, not connectivity or fabricated online success.
 
 See [MIGRATION.md](MIGRATION.md) for the architectural boundary and milestones.
 
@@ -64,6 +69,32 @@ original game/UI code
 That preserves the real menus, state transitions, assets, animation, and draw
 ordering. It also gives later source rewrites a behavioral reference instead of
 requiring guessed replacements up front.
+
+## Windows renderer groundwork
+
+The first native backend is D3D11, independent of Cxbx. `reburn_d3d11` currently
+provides an offscreen, indexed vertex-color triangle renderer, with an SDR RGBA8
+target and CPU readback. It is not yet linked into the game host. Each probe call
+creates a fresh device; this is a correctness slice, not the eventual frame loop.
+
+The portable Im2D adapter copies bounded 28-byte guest vertices into owned clip-space
+draw packets, preserves reciprocal W and ARGB color, and expands triangle lists,
+strips and fans. The stride matches the original `0x001E6250` call at `0x001E6281`;
+field layout also matches the bundled `RwD3D8Vertex` declaration. Its integer-center
+to half-integer-center conversion follows the legacy Direct3D convention described
+in [Microsoft's coordinate documentation](https://learn.microsoft.com/en-us/windows/win32/direct3d10/d3d10-graphics-programming-guide-resources-coordinates).
+Xbox-specific raster offsets and actual game output still require validation.
+
+`reburn_d3d11_pixels` checks every pixel of synthetic geometry at 64x48 and
+1920x1080 using WARP, including guest-format decoding into the backend. Run
+`build/Release/reburn_d3d11_tests.exe --hardware` for the same hardware-device check.
+Neither command reads or executes the game. This proves native target resolution,
+**not** game widescreen, game rendering, or high-refresh timing.
+
+Textures, blend/depth state translation, Xbox shaders and original-call integration
+are still missing. The frontend also uses semantic Xbox D3D calls outside the
+public Im2D callbacks; installing Im2D hooks alone will not render it. No guessed
+hooks or handwritten menu are introduced by this backend.
 
 ## Original game requirement
 

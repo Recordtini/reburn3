@@ -34,6 +34,7 @@ add_library(reburn_core STATIC
   src/xbe/xbe_image.cpp
   src/original/burnout3_kernel_manifest.cpp
   src/original/burnout3_renderware_profile.cpp
+  src/render/im2d.cpp
 )
 
 target_compile_features(reburn_core PUBLIC cxx_std_17)
@@ -55,6 +56,9 @@ target_compile_features(reburn3_inspect PRIVATE cxx_std_17)
 target_link_libraries(reburn3_inspect PRIVATE reburn_core)
 
 if (BUILD_TESTING)
+  add_executable(reburn_im2d_tests src/render/im2d_tests.cpp)
+  target_link_libraries(reburn_im2d_tests PRIVATE reburn_core)
+  add_test(NAME reburn_im2d COMMAND reburn_im2d_tests)
   add_executable(reburn_asset_core_tests
     src/core/assets/asset_core_tests.cpp
   )
@@ -95,6 +99,17 @@ if (BUILD_TESTING)
 endif()
 
 if (WIN32)
+  add_library(reburn_d3d11 STATIC src/render/d3d11_offscreen.cpp)
+  target_link_libraries(reburn_d3d11 PUBLIC reburn_core PRIVATE d3d11 d3dcompiler)
+  target_compile_definitions(reburn_d3d11 PRIVATE NOMINMAX)
+  if (MSVC)
+    target_compile_options(reburn_d3d11 PRIVATE /W4 /permissive-)
+  endif()
+  if (BUILD_TESTING)
+    add_executable(reburn_d3d11_tests src/render/d3d11_tests.cpp)
+    target_link_libraries(reburn_d3d11_tests PRIVATE reburn_d3d11)
+    add_test(NAME reburn_d3d11_pixels COMMAND reburn_d3d11_tests)
+  endif()
   if (MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
     add_executable(reburn3_loader
       src/original/original_loader_win32.cpp
